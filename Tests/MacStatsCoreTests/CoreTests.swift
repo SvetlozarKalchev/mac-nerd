@@ -303,3 +303,68 @@ import Testing
         try? FileManager.default.removeItem(at: dir.deletingLastPathComponent().deletingLastPathComponent())
     }
 }
+
+@Suite struct ParentChainGroupingTests {
+    typealias N = ProcessGrouping.Node
+    let claude = "/Applications/Claude.app"
+    let claudeCode = "/Users/u/Library/Application Support/Claude/claude-code/2.1.345/abc/claude.app"
+    let code = "/Applications/Visual Studio Code.app"
+    let terminal = "/System/Applications/Utilities/Terminal.app"
+
+    @Test func claudeCodeStartedByClaudeBelongsToClaude() {
+        let nodes: [pid_t: N] = [
+            100: N(ppid: 1, bundle: claude, executableName: "Claude"),
+            101: N(ppid: 100, bundle: claude, executableName: "disclaimer"),
+            102: N(ppid: 101, bundle: claudeCode, executableName: "claude"),
+            103: N(ppid: 102, bundle: nil, executableName: "bash"),      // tool shell: still Claude's
+            104: N(ppid: 103, bundle: nil, executableName: "python3"),   // started from a shell: own row
+        ]
+        let owners = ProcessGrouping.owningApps(nodes)
+        #expect(owners[102] == claude)
+        #expect(owners[103] == claude)
+        #expect(owners[104] == .some(nil))
+    }
+
+    @Test func terminalLaunchedProcessesStaySeparate() {
+        let nodes: [pid_t: N] = [
+            10: N(ppid: 1, bundle: terminal, executableName: "Terminal"),
+            11: N(ppid: 10, bundle: nil, executableName: "login"),
+            12: N(ppid: 11, bundle: nil, executableName: "-zsh"),
+            13: N(ppid: 12, bundle: claudeCode, executableName: "claude"),  // `claude` typed in a terminal
+            14: N(ppid: 12, bundle: nil, executableName: "python3"),
+            20: N(ppid: 1, bundle: nil, executableName: "Python"),           // orphaned / launchd child
+        ]
+        let owners = ProcessGrouping.owningApps(nodes)
+        #expect(owners[13] == claudeCode)   // its own bundle, not Terminal
+        #expect(owners[14] == .some(nil))
+        #expect(owners[20] == .some(nil))
+        #expect(owners[11] == .some(nil))   // nothing is attributed to a terminal app, not even its login process
+    }
+
+    @Test func appChildrenAndNestedApps() {
+        let nodes: [pid_t: N] = [
+            30: N(ppid: 1, bundle: code, executableName: "Electron"),
+            31: N(ppid: 30, bundle: code, executableName: "Code Helper (Plugin)"),
+            32: N(ppid: 31, bundle: nil, executableName: "codex"),           // extension binary
+            33: N(ppid: 31, bundle: nil, executableName: "zsh"),             // integrated terminal
+            34: N(ppid: 33, bundle: nil, executableName: "node"),            // run in that terminal
+            40: N(ppid: 1, bundle: "/Applications/Google Chrome.app", executableName: "Google Chrome"),
+        ]
+        let owners = ProcessGrouping.owningApps(nodes)
+        #expect(owners[32] == code)
+        #expect(owners[33] == code)
+        #expect(owners[34] == .some(nil))
+        #expect(owners[40] == "/Applications/Google Chrome.app") // launched by launchd: no merge
+    }
+
+    @Test func cyclesAndMissingParentsTerminate() {
+        let nodes: [pid_t: N] = [
+            50: N(ppid: 51, bundle: nil, executableName: "a"),
+            51: N(ppid: 50, bundle: claude, executableName: "b"),
+            60: N(ppid: 999, bundle: nil, executableName: "orphan"),
+        ]
+        let owners = ProcessGrouping.owningApps(nodes)
+        #expect(owners[50] == claude)
+        #expect(owners[60] == .some(nil))
+    }
+}

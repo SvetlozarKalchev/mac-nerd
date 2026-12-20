@@ -35,7 +35,7 @@ public struct ProcessSnapshot: Sendable, Equatable {
 /// Runs off the main thread (actor). Only used while a panel that needs it is visible.
 public actor ProcessSampler {
     private struct Previous { var cpuTime: UInt64; var energy: UInt64; var start: UInt64 }
-    private struct PathInfo { var path: String?; var bundle: String?; var iconBundle: String?; var name: String; var start: UInt64 }
+    private struct PathInfo { var path: String?; var bundle: String?; var iconBundle: String?; var name: String; var start: UInt64; var ppid: pid_t = 0 }
 
     private var previous: [pid_t: Previous] = [:]
     private var paths: [pid_t: PathInfo] = [:]
@@ -161,6 +161,23 @@ public actor ProcessSampler {
 
         previous = nextPrevious
         paths = nextPaths
+
+        // Attribute processes started by an app (e.g. Claude Code sessions launched by the Claude
+        // app, from their own claude.app bundle) to that app — see `ProcessGrouping`.
+        if groupByApp {
+            var nodes: [pid_t: ProcessGrouping.Node] = [:]
+            nodes.reserveCapacity(nextPaths.count)
+            for (pid, info) in nextPaths {
+                nodes[pid] = ProcessGrouping.Node(ppid: info.ppid, bundle: info.bundle, executableName: info.name)
+            }
+            let owners = ProcessGrouping.owningApps(nodes)
+            for i in rows.indices {
+                guard let owner = owners[rows[i].pid] ?? nil, owner != rows[i].id else { continue }
+                rows[i].id = owner
+                rows[i].name = displayName(bundle: owner)
+                rows[i].bundlePath = owner
+            }
+        }
 
         var merged: [String: ProcessEntry] = [:]
         for row in rows {
@@ -310,7 +327,8 @@ public actor ProcessSampler {
             name = n > 0 ? String(decoding: nameBuffer.prefix(Int(n)).map { UInt8(bitPattern: $0) }, as: UTF8.self) : "pid \(pid)"
         }
         if name.isEmpty { name = "pid \(pid)" }
-        return PathInfo(path: path, bundle: path.flatMap(outermostAppBundle), iconBundle: path.flatMap(innermostAppBundle), name: name, start: start)
+        return PathInfo(path: path, bundle: path.flatMap(outermostAppBundle), iconBundle: path.flatMap(innermostAppBundle),
+                        name: name, start: start, ppid: parentPID(pid))
     }
 
     /// Prefers the image path, unless only the launch path places the process inside an app bundle.
@@ -318,6 +336,14 @@ public actor ProcessSampler {
         if let imagePath, outermostAppBundle(imagePath) != nil { return imagePath }
         if let launchPath, outermostAppBundle(launchPath) != nil { return launchPath }
         return imagePath ?? launchPath
+    }
+
+    /// Parent pid (works for every process, including other users').
+    static func parentPID(_ pid: pid_t) -> pid_t {
+        var info = proc_bsdshortinfo()
+        let size = Int32(MemoryLayout<proc_bsdshortinfo>.size)
+        guard proc_pidinfo(pid, PROC_PIDT_SHORTBSDINFO, 0, &info, size) == size else { return 0 }
+        return pid_t(info.pbsi_ppid)
     }
 
     /// Executable path from `KERN_PROCARGS2` (readable for the user's own processes).

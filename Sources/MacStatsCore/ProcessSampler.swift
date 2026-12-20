@@ -45,6 +45,13 @@ public actor ProcessSampler {
     private var psCacheTime: UInt64 = 0
     /// Seconds between `/bin/ps` runs (its %CPU is a decaying average anyway).
     public static let psInterval: Double = 6
+    /// Physical footprint of other users' processes, from the setuid `top` (≈1.3 s of CPU per
+    /// run, so refreshed at most every `topInterval` and only when asked for).
+    private var topFootprints: [pid_t: UInt64] = [:]
+    private var topRefreshStarted: UInt64 = 0
+    private var topRefreshRunning = false
+    public static let topInterval: Double = 60
+    private var displayNames: [String: String] = [:]
     private let timebase: (numer: UInt64, denom: UInt64)
 
     public init() {
@@ -60,7 +67,10 @@ public actor ProcessSampler {
         psCacheTime = 0
     }
 
-    public func sample(limit: Int = 10, groupByApp: Bool = true) -> ProcessSnapshot {
+    /// - Parameter foreignFootprints: also get the real physical footprint of other users'
+    ///   processes (WindowServer, root daemons) via `top` every `topInterval` seconds; otherwise
+    ///   their memory is the resident size from `ps`.
+    public func sample(limit: Int = 10, groupByApp: Bool = true, foreignFootprints: Bool = false) -> ProcessSnapshot {
         let pids = Self.allPIDs()
         let now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
         let wall = lastSampleTime > 0 ? Double(now - lastSampleTime) : 0
@@ -112,13 +122,23 @@ public actor ProcessSampler {
 
             let grouped = groupByApp ? pathInfo.bundle : nil
             rows.append(ProcessEntry(id: grouped ?? "pid:\(pid)",
-                                     name: grouped.map(Self.bundleName) ?? pathInfo.name,
+                                     name: grouped.map { displayName(bundle: $0) } ?? pathInfo.name,
                                      pid: pid, cpu: cpu, memory: info.ri_phys_footprint,
                                      bundlePath: grouped ?? pathInfo.iconBundle ?? pathInfo.bundle,
                                      executablePath: pathInfo.path, processCount: 1, power: power))
         }
         // proc_pid_rusage is refused for processes of other users (WindowServer, root daemons…).
-        // For those, fall back to the setuid `/bin/ps` (decaying %CPU average and RSS).
+        // For those, CPU comes from the setuid `/bin/ps` (decaying %CPU average); memory is the
+        // physical footprint from the setuid `top` when available, else RSS from `ps`.
+        if foreignFootprints, !failed.isEmpty, !topRefreshRunning,
+           topRefreshStarted == 0 || Double(now - topRefreshStarted) / 1e9 >= Self.topInterval {
+            topRefreshRunning = true
+            topRefreshStarted = now
+            Task.detached(priority: .utility) { [weak self] in
+                let footprints = Self.topFootprints()
+                await self?.storeTopFootprints(footprints)
+            }
+        }
         if !failed.isEmpty, wall > 0 {
             if psCacheTime == 0 || Double(now - psCacheTime) / 1e9 >= Self.psInterval {
                 psCache = Self.psStats()
@@ -126,14 +146,14 @@ public actor ProcessSampler {
             }
             let psStats = psCache
             for pid in failed {
-                guard let stat = psStats[pid] else { continue }
+                guard let stat = psStats[pid] ?? topFootprints[pid].map({ (cpu: 0.0, rss: $0) }) else { continue }
                 let start = UInt64(0)
                 let pathInfo = paths[pid] ?? Self.resolvePath(pid: pid, start: start)
                 nextPaths[pid] = pathInfo
                 let grouped = groupByApp ? pathInfo.bundle : nil
                 rows.append(ProcessEntry(id: grouped ?? "pid:\(pid)",
-                                         name: grouped.map(Self.bundleName) ?? pathInfo.name,
-                                         pid: pid, cpu: stat.cpu, memory: stat.rss,
+                                         name: grouped.map { displayName(bundle: $0) } ?? pathInfo.name,
+                                         pid: pid, cpu: stat.cpu, memory: topFootprints[pid] ?? stat.rss,
                                          bundlePath: grouped ?? pathInfo.iconBundle ?? pathInfo.bundle,
                                          executablePath: pathInfo.path, processCount: 1))
             }
@@ -167,7 +187,73 @@ public actor ProcessSampler {
     /// Name / bundle lookup for a pid (used to label nettop rows).
     public func describe(pid: pid_t) -> (name: String, bundle: String?, path: String?)? {
         guard let info = paths[pid] else { return nil }
-        return (info.bundle.map(Self.bundleName) ?? info.name, info.bundle ?? info.iconBundle, info.path)
+        return (info.bundle.map { displayName(bundle: $0) } ?? info.name, info.bundle ?? info.iconBundle, info.path)
+    }
+
+    private func storeTopFootprints(_ footprints: [pid_t: UInt64]) {
+        if !footprints.isEmpty { topFootprints = footprints }
+        topRefreshRunning = false
+    }
+
+    /// App name as Finder / Activity Monitor show it: CFBundleDisplayName, then CFBundleName,
+    /// then the bundle's file name ("Google Chrome", "Code", …). Cached per bundle.
+    private func displayName(bundle path: String) -> String {
+        if let cached = displayNames[path] { return cached }
+        let name = Self.appDisplayName(bundlePath: path)
+        displayNames[path] = name
+        return name
+    }
+
+    static func appDisplayName(bundlePath path: String) -> String {
+        let info = Bundle(path: path)?.infoDictionary
+        for key in ["CFBundleDisplayName", "CFBundleName"] {
+            if let value = info?[key] as? String, !value.trimmingCharacters(in: .whitespaces).isEmpty { return value }
+        }
+        return bundleName(path)
+    }
+
+    /// Grouping key for a process: the outermost user-facing `.app` bundle containing its
+    /// executable (helpers, renderers and bundled tools fold into their app, as
+    /// Activity Monitor shows them); nil for processes outside an app bundle, which stay one row
+    /// per process even when several share a name (e.g. multiple `python` processes).
+    public static func groupKey(executablePath: String?) -> String? {
+        executablePath.flatMap(outermostAppBundle)
+    }
+
+    /// pid → physical footprint (bytes) for every process, from the setuid `top`
+    /// (`top -l 1 -stats pid,mem`). Expensive (~1.3 s CPU); call rarely.
+    static func topFootprints() -> [pid_t: UInt64] {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/top")
+        process.arguments = ["-l", "1", "-n", "100000", "-stats", "pid,mem"]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        do { try process.run() } catch { return [:] }
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return parseTopMemory(String(decoding: data, as: UTF8.self))
+    }
+
+    /// Parses `top -stats pid,mem` rows like "400  1892M" / "88 512K+" / "0 3G-".
+    static func parseTopMemory(_ output: String) -> [pid_t: UInt64] {
+        var result: [pid_t: UInt64] = [:]
+        for line in output.split(separator: "\n") {
+            let parts = line.split(separator: " ", omittingEmptySubsequences: true)
+            guard parts.count >= 2, let pid = pid_t(parts[0]), let bytes = parseTopSize(parts[1]) else { continue }
+            result[pid] = bytes
+        }
+        return result
+    }
+
+    static func parseTopSize(_ token: Substring) -> UInt64? {
+        var t = token
+        while let last = t.last, last == "+" || last == "-" { t = t.dropLast() }
+        guard let unit = t.last else { return nil }
+        let multipliers: [Character: Double] = ["B": 1, "K": 1024, "M": 1_048_576, "G": 1_073_741_824, "T": 1_099_511_627_776]
+        if let m = multipliers[unit], let v = Double(t.dropLast()) { return UInt64(v * m) }
+        if let v = Double(t) { return UInt64(v) }
+        return nil
     }
 
     // MARK: - Helpers
@@ -208,7 +294,12 @@ public actor ProcessSampler {
     private static func resolvePath(pid: pid_t, start: UInt64) -> PathInfo {
         var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
         let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
-        let path: String? = length > 0 ? String(decoding: buffer.prefix(Int(length)).map { UInt8(bitPattern: $0) }, as: UTF8.self) : nil
+        let imagePath: String? = length > 0 ? String(decoding: buffer.prefix(Int(length)).map { UInt8(bitPattern: $0) }, as: UTF8.self) : nil
+        // The path the process was launched from (what `ps` shows). It differs from the image
+        // path when the executable was replaced by an update (proc_pidpath then fails) or runs
+        // from a copy, e.g. Chrome's code-sign clone in /private/var/folders/…/Google Chrome.app.bundle.
+        let launchPath = launchPath(pid: pid)
+        let path = choosePath(imagePath: imagePath, launchPath: launchPath)
 
         var name: String
         if let path {
@@ -220,6 +311,26 @@ public actor ProcessSampler {
         }
         if name.isEmpty { name = "pid \(pid)" }
         return PathInfo(path: path, bundle: path.flatMap(outermostAppBundle), iconBundle: path.flatMap(innermostAppBundle), name: name, start: start)
+    }
+
+    /// Prefers the image path, unless only the launch path places the process inside an app bundle.
+    static func choosePath(imagePath: String?, launchPath: String?) -> String? {
+        if let imagePath, outermostAppBundle(imagePath) != nil { return imagePath }
+        if let launchPath, outermostAppBundle(launchPath) != nil { return launchPath }
+        return imagePath ?? launchPath
+    }
+
+    /// Executable path from `KERN_PROCARGS2` (readable for the user's own processes).
+    static func launchPath(pid: pid_t) -> String? {
+        var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
+        var size = 0
+        guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > MemoryLayout<Int32>.size else { return nil }
+        var buffer = [UInt8](repeating: 0, count: size)
+        guard sysctl(&mib, 3, &buffer, &size, nil, 0) == 0, size > MemoryLayout<Int32>.size else { return nil }
+        let start = MemoryLayout<Int32>.size // argc, then the NUL-terminated exec path
+        guard let end = buffer[start..<size].firstIndex(of: 0), end > start else { return nil }
+        let path = String(decoding: buffer[start..<end], as: UTF8.self)
+        return path.hasPrefix("/") ? path : nil
     }
 
     /// "/Applications/Google Chrome.app/Contents/Frameworks/…/Helper.app/…/Helper" → "/Applications/Google Chrome.app"

@@ -249,3 +249,57 @@ import Testing
         #expect(abs(TickSchedule.delayToNextBoundary(interval: 2, now: 101) - 1) < 1e-9)
     }
 }
+
+@Suite struct ProcessGroupingTests {
+    @Test func helpersFoldIntoTheirApp() {
+        let paths = [
+            "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Versions/1/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer)",
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        ]
+        #expect(Set(paths.map(ProcessSampler.groupKey)) == ["/Applications/Google Chrome.app"])
+        #expect(ProcessSampler.groupKey(executablePath: "/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Plugin).app/Contents/MacOS/Code Helper (Plugin)") == "/Applications/Visual Studio Code.app")
+        #expect(ProcessSampler.groupKey(executablePath: "/Applications/Claude.app/Contents/Helpers/chrome-native-host") == "/Applications/Claude.app")
+        #expect(ProcessSampler.groupKey(executablePath: "/Applications/ChatGPT.app/Contents/Frameworks/Codex Framework.framework/Versions/1/Helpers/browser_crashpad_handler") == "/Applications/ChatGPT.app")
+        // Interpreters stay one row per process (framework-embedded "Python.app" is not an app).
+        #expect(ProcessSampler.groupKey(executablePath: "/Library/Frameworks/Python.framework/Versions/3.14/Resources/Python.app/Contents/MacOS/Python") == nil)
+        #expect(ProcessSampler.groupKey(executablePath: "/opt/homebrew/bin/python3") == nil)
+        #expect(ProcessSampler.groupKey(executablePath: nil) == nil)
+    }
+
+    @Test func launchPathRescuesClonedOrUpdatedExecutables() {
+        // Chrome runs its main process from a code-sign clone; the launch path has the real bundle.
+        let clone = "/private/var/folders/xx/X/com.google.Chrome.code_sign_clone/code_sign_clone.abc/Google Chrome.app.bundle/Contents/MacOS/Google Chrome"
+        let launch = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+        #expect(ProcessSampler.choosePath(imagePath: clone, launchPath: launch) == launch)
+        // Executable replaced by an update: proc_pidpath fails, launch path still known.
+        #expect(ProcessSampler.choosePath(imagePath: nil, launchPath: launch) == launch)
+        // Normal case keeps the image path.
+        #expect(ProcessSampler.choosePath(imagePath: "/usr/bin/top", launchPath: "/usr/bin/top") == "/usr/bin/top")
+    }
+
+    @Test func topMemoryParsing() {
+        let out = """
+        PID    MEM
+        400    1892M
+        0      3G-
+        88     512K+
+        bogus  12M
+        """
+        let m = ProcessSampler.parseTopMemory(out)
+        #expect(m[400] == 1892 * 1_048_576)
+        #expect(m[0] == 3 * 1_073_741_824)
+        #expect(m[88] == 512 * 1024)
+        #expect(m.count == 3)
+    }
+
+    @Test func displayNameFromInfoPlist() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mac-stats-test-\(UUID().uuidString)/Visual Studio Code.app/Contents")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let plist: [String: Any] = ["CFBundleName": "Code", "CFBundleIdentifier": "test.code"]
+        try (try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)).write(to: dir.appendingPathComponent("Info.plist"))
+        let app = dir.deletingLastPathComponent().path
+        #expect(ProcessSampler.appDisplayName(bundlePath: app) == "Code")
+        #expect(ProcessSampler.appDisplayName(bundlePath: "/nonexistent/Some Tool.app") == "Some Tool")
+        try? FileManager.default.removeItem(at: dir.deletingLastPathComponent().deletingLastPathComponent())
+    }
+}

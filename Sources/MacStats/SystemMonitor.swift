@@ -190,7 +190,10 @@ final class SystemMonitor {
             var first = true
             while !Task.isCancelled {
                 let group = self?.settings.groupProcessesByApp ?? true
-                let snapshot = await sampler.sample(limit: 8, groupByApp: group)
+                // Exact footprints of other users' processes (via `top`, ~1.3 s CPU per minute)
+                // only matter for the memory list.
+                let foreign = self?.visiblePanel == .memory
+                let snapshot = await sampler.sample(limit: 10, groupByApp: group, foreignFootprints: foreign)
                 guard let self, !Task.isCancelled else { return }
                 if !snapshot.byCPU.isEmpty || !first || self.processes.byCPU.isEmpty {
                     self.processes = snapshot

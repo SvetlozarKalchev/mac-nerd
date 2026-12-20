@@ -9,7 +9,7 @@ func runDump(seconds: Int) async {
     let net = NetworkSampler()
     let procs = ProcessSampler()
     _ = cpu.sample(); _ = mem.sample(); _ = net.sample()
-    _ = await procs.sample()
+    _ = await procs.sample(foreignFootprints: true)
 
     print("chip: \(SystemInfo.chipName)  logical cores: \(SystemInfo.logicalCoreCount)  topology: \(CPUTopology.current().label) \(CPUTopology.current().levels.map { "\($0.name)=\($0.cpuIndices)" })")
     for i in 1...max(1, seconds) {
@@ -34,12 +34,12 @@ func runDump(seconds: Int) async {
     let flat = await procs.sample(limit: 6, groupByApp: false)
     print("top CPU (per process, 100% = one core, over the whole run):")
     for p in flat.byCPU { print("  \(Fmt.cpuPercent(p.cpu).padding(toLength: 8, withPad: " ", startingAt: 0)) \(p.pid) \(p.name)") }
-    let snap = await procs.sample(limit: 8, groupByApp: true)
+    let snap = await procs.sample(limit: 12, groupByApp: true, foreignFootprints: true)
     print("processes sampled: \(snap.processCount)")
     print("top CPU (grouped by app):")
     for p in snap.byCPU { print("  \(Fmt.cpuPercent(p.cpu).padding(toLength: 8, withPad: " ", startingAt: 0)) \(p.name) (\(p.processCount) proc)") }
     print("top memory (grouped by app):")
-    for p in snap.byMemory { print("  \(Fmt.memory(p.memory).padding(toLength: 10, withPad: " ", startingAt: 0)) \(p.name) (\(p.processCount) proc)") }
+    for p in snap.byMemory { print("  \(Fmt.memory(p.memory).padding(toLength: 10, withPad: " ", startingAt: 0)) \(p.name) (\(p.processCount) proc, pid \(p.pid))") }
     print("top energy (≈ W from ri_energy_nj):")
     for p in snap.byEnergy { print("  \(Fmt.watts(p.power).padding(toLength: 8, withPad: " ", startingAt: 0)) \(p.name)") }
     if let b = BatteryReader.read(details: true) {

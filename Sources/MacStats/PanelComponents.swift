@@ -438,6 +438,12 @@ enum IconCache {
     static func icon(bundlePath: String?, executablePath: String?) -> NSImage {
         if let bundlePath {
             if let cached = cache[bundlePath] { return cached }
+            // The bundle can be gone (e.g. an interpreter upgraded while still running): use the
+            // generic executable icon instead of Finder's blank-document icon.
+            guard FileManager.default.fileExists(atPath: bundlePath) else {
+                cache[bundlePath] = generic
+                return generic
+            }
             let image = NSWorkspace.shared.icon(forFile: bundlePath)
             image.size = NSSize(width: 16, height: 16)
             cache[bundlePath] = image

@@ -2,7 +2,8 @@ import AppKit
 import MacStatsCore
 import SwiftUI
 
-private let processRows = 8
+/// Rows in the CPU / memory process lists.
+private let processRows = 10
 
 /// Root for every panel: dark material background is provided by the window; this adds the footer.
 struct PanelRoot: View {

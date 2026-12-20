@@ -71,22 +71,37 @@ enum Snapshotter {
                 guard let group = entries.first(where: { $0.processCount > 1 }) else {
                     print("snapshot-expanded: no group in \(kind.rawValue) list"); continue
                 }
+                // One live view for all states, so expanding / switching goes through the same
+                // `toggleProcessGroup` + scroll path as a click.
                 actions.expandedProcessGroups = []
-                let collapsed = await render(kind, monitor: monitor, settings: settings, actions: actions,
-                                             to: directory.appendingPathComponent("panel-\(kind.rawValue)-collapsed.png"))
-                actions.expandedProcessGroups = [group.id]
-                let expanded = await render(kind, monitor: monitor, settings: settings, actions: actions,
-                                            to: directory.appendingPathComponent("panel-\(kind.rawValue)-expanded.png"))
-                print("snapshot-expanded: \(kind.rawValue) group \(group.name) (\(group.processCount) proc, \(group.members.count) members) height \(collapsed) -> \(expanded)")
+                let view = makeView(kind, monitor: monitor, settings: settings, actions: actions)
+                let collapsed = await capture(view, to: directory.appendingPathComponent("panel-\(kind.rawValue)-collapsed.png"))
+                actions.toggleProcessGroup(group.id)
+                let expanded = await capture(view, to: directory.appendingPathComponent("panel-\(kind.rawValue)-expanded.png"))
+                var line = "snapshot-expanded: \(kind.rawValue) group \(group.name) (\(group.processCount) proc) size collapsed \(collapsed) expanded \(expanded)"
+                // Switch to a group lower in the list: its header should scroll to the top.
+                let current = kind == .memory ? monitor.processes.byMemory : monitor.processes.byCPU
+                if let lower = current.prefix(10).last(where: { $0.processCount > 1 }), lower.id != group.id {
+                    actions.toggleProcessGroup(lower.id)
+                    let size = await capture(view, to: directory.appendingPathComponent("panel-\(kind.rawValue)-expanded-lower.png"))
+                    line += " lower (\(lower.name)) \(size)"
+                    actions.toggleProcessGroup(lower.id)
+                    let back = await capture(view, to: directory.appendingPathComponent("panel-\(kind.rawValue)-collapsed-again.png"))
+                    line += " collapsed again \(back)"
+                }
+                view.window?.orderOut(nil)
+                view.window?.close()
+                print(line)
             }
+            actions.expandedProcessGroups = []
             fflush(stdout)
             monitor.visiblePanel = nil
             NSApp.terminate(nil)
         }
     }
 
-    /// Renders one panel to `url`; returns its fitting height.
-    private static func render(_ kind: WidgetKind, monitor: SystemMonitor, settings: AppSettings, actions: PanelActions, to url: URL) async -> CGFloat {
+    /// The panel in a window far outside every screen; nothing is shown on screen.
+    private static func makeView(_ kind: WidgetKind, monitor: SystemMonitor, settings: AppSettings, actions: PanelActions) -> NSView {
         let hosting = NSHostingView(rootView: PanelRoot(kind: kind, monitor: monitor, settings: settings, actions: actions))
         hosting.appearance = NSAppearance(named: .darkAqua)
         let size = hosting.fittingSize
@@ -95,11 +110,28 @@ enum Snapshotter {
         container.layer?.backgroundColor = NSColor(white: 0.13, alpha: 1).cgColor
         container.appearance = NSAppearance(named: .darkAqua)
         hosting.frame = container.bounds
+        hosting.autoresizingMask = [.width, .height]
         container.addSubview(hosting)
-        hosting.layoutSubtreeIfNeeded()
-        try? await Task.sleep(for: .milliseconds(400))
-        write(container, to: url, scale: 2)
-        return size.height
+        // Like `--panel-memtest`: a non-activating panel far outside every screen, ordered in
+        // without becoming key or activating the app (SwiftUI only updates scroll views and
+        // embedded AppKit views in a window that is ordered in).
+        let window = NSPanel(contentRect: NSRect(x: -30_000, y: -30_000, width: size.width, height: size.height),
+                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.ignoresMouseEvents = true
+        window.contentView = container
+        window.setFrameOrigin(NSPoint(x: -30_000, y: -30_000))
+        window.orderFrontRegardless()
+        return container
+    }
+
+    /// Waits for animations to settle, writes `view` to `url` and returns the panel's fitting size.
+    private static func capture(_ view: NSView, to url: URL) async -> CGSize {
+        try? await Task.sleep(for: .milliseconds(700))
+        let size = view.subviews.first?.fittingSize ?? .zero
+        view.layoutSubtreeIfNeeded()
+        write(view, to: url, scale: 2)
+        return size
     }
 
     private static func write(_ view: NSView, to url: URL, scale: CGFloat) {

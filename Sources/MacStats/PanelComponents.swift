@@ -482,23 +482,22 @@ private struct FooterButton: View {
 final class PanelActions {
     @ObservationIgnored var openSettingsHandler: () -> Void = {}
     @ObservationIgnored var closePanelHandler: () -> Void = {}
-    /// Called when the panel content changes height outside a sample tick (e.g. a group row
-    /// was expanded), so the window can be re-fitted.
-    @ObservationIgnored var contentSizeChangedHandler: () -> Void = {}
 
     /// Expanded process groups, keyed by `ProcessEntry.id` (the app bundle path for groups), so
     /// the state survives refreshes and re-sorting. Shared by the CPU and memory lists and kept
     /// for the app's lifetime.
     var expandedProcessGroups: Set<String> = []
 
-    /// Expands one group (collapsing any other: one open group keeps the tall memory panel on
-    /// small screens) or collapses it again.
+    /// Expands one group or collapses it again. Only one group is open at a time; switching
+    /// from A to B is a single assignment in a single animation transaction (A's members fade
+    /// out while B's fade in, no collapse-then-expand phases).
     func toggleProcessGroup(_ id: String) {
-        withAnimation(.snappy(duration: 0.22)) {
+        withAnimation(Self.expandAnimation) {
             expandedProcessGroups = expandedProcessGroups.contains(id) ? [] : [id]
         }
-        contentSizeChangedHandler()
     }
+
+    static let expandAnimation = Animation.snappy(duration: 0.22)
 
     func openActivityMonitor() {
         closePanelHandler()

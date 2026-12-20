@@ -24,9 +24,6 @@ struct PanelRoot: View {
         }
         .frame(width: panelWidth)
         .fixedSize(horizontal: false, vertical: true)
-        // Pin to the top: while the window animates to a new height, the content must not
-        // be centred in it.
-        .frame(maxHeight: .infinity, alignment: .top)
         .environment(actions)
         .environment(\.colorScheme, .dark)
     }
@@ -119,20 +116,97 @@ struct ProcessList: View {
     var order: ProcessMemberList.Order
     @Environment(PanelActions.self) private var actions
 
+    /// Height of the 10 collapsed rows. The list always takes exactly this height, so the panel
+    /// never resizes when a group expands; expanded members scroll inside it.
+    static let height = CGFloat(processRows) * 18 + CGFloat(processRows - 1) * 3
+
+    private var rows: ArraySlice<ProcessEntry> { entries.prefix(processRows) }
+    /// The expanded group, if it is in the list.
+    private var expandedID: String? {
+        rows.first { $0.processCount > 1 && actions.expandedProcessGroups.contains($0.id) }?.id
+    }
+
     var body: some View {
-        VStack(spacing: 3) {
-            if entries.isEmpty {
-                PlaceholderRows(count: processRows, text: "Sampling processes…")
-            } else {
-                ForEach(entries.prefix(processRows)) { entry in
-                    ProcessGroupRow(entry: entry, order: order,
-                                    expanded: entry.processCount > 1 && actions.expandedProcessGroups.contains(entry.id),
-                                    toggle: { actions.toggleProcessGroup(entry.id) })
+        if entries.isEmpty {
+            PlaceholderRows(count: processRows, text: "Sampling processes…")
+                .frame(height: Self.height)
+        } else {
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    VStack(spacing: 3) {
+                        ForEach(rows) { entry in
+                            ProcessGroupRow(entry: entry, order: order, expanded: entry.id == expandedID,
+                                            toggle: { actions.toggleProcessGroup(entry.id) })
+                                .id(entry.id)
+                        }
+                        ForEach(0..<max(0, processRows - entries.count), id: \.self) { _ in
+                            Color.clear.frame(height: 18)
+                        }
+                    }
+                    // Room for the rows' hover highlight, which reaches 4 pt / 1 pt past them.
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .background(OverlayScrollers())
                 }
-                ForEach(0..<max(0, processRows - entries.count), id: \.self) { _ in
-                    Color.clear.frame(height: 18)
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(height: Self.height + 2)
+                .padding(.horizontal, -4)
+                .padding(.vertical, -1)
+                // Bring the expanded group's header (and as many members as fit) into view, in
+                // the same animation as the expansion; on collapse, back to the top.
+                .onChange(of: expandedID) { _, id in
+                    let target = id ?? rows.first?.id
+                    // Next turn, once the scroll view's content size includes the new members
+                    // (otherwise the offset is clamped to the old, shorter content).
+                    DispatchQueue.main.async {
+                        withAnimation(PanelActions.expandAnimation) {
+                            proxy.scrollTo(target, anchor: .top)
+                        }
+                    }
+                }
+                // A refresh that re-sorts the list keeps the expanded group in view.
+                .onChange(of: expandedID.flatMap { id in rows.firstIndex { $0.id == id } }) { old, new in
+                    guard let id = expandedID, old != nil, new != nil else { return }
+                    proxy.scrollTo(id, anchor: .top)
+                }
+                .onAppear {
+                    if let id = expandedID { proxy.scrollTo(id, anchor: .top) }
                 }
             }
+        }
+    }
+}
+
+/// Placed inside a `ScrollView`'s content: forces the enclosing `NSScrollView` to thin overlay scrollers that hide when nothing
+/// overflows, whatever the "Show scroll bars" system setting is.
+private struct OverlayScrollers: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { Probe() }
+    func updateNSView(_ nsView: NSView, context: Context) { (nsView as? Probe)?.apply() }
+
+    final class Probe: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            apply()
+        }
+
+        // AppKit resets the style when the system preference changes, and SwiftUI may only
+        // attach this view to the scroll view later: re-check on layout (cheap no-op if set).
+        override func layout() {
+            super.layout()
+            apply()
+        }
+
+        func apply() {
+            guard let scrollView = enclosingScrollView else {
+                // Not inside the scroll view yet: try again on the next turn.
+                DispatchQueue.main.async { [weak self] in
+                    if self?.enclosingScrollView != nil { self?.apply() }
+                }
+                return
+            }
+            if scrollView.scrollerStyle != .overlay { scrollView.scrollerStyle = .overlay }
+            if !scrollView.autohidesScrollers { scrollView.autohidesScrollers = true }
+            if scrollView.hasHorizontalScroller { scrollView.hasHorizontalScroller = false }
         }
     }
 }

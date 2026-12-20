@@ -1,0 +1,453 @@
+import AppKit
+import MacStatsCore
+import SwiftUI
+
+private let processRows = 8
+
+/// Root for every panel: dark material background is provided by the window; this adds the footer.
+struct PanelRoot: View {
+    var kind: WidgetKind
+    var monitor: SystemMonitor
+    var settings: AppSettings
+    var actions: PanelActions
+
+    var body: some View {
+        VStack(spacing: 0) {
+            switch kind {
+            case .cpu: CPUPanelView(monitor: monitor)
+            case .memory: MemoryPanelView(monitor: monitor)
+            case .network: NetworkPanelView(monitor: monitor, settings: settings)
+            case .battery: BatteryPanelView(monitor: monitor)
+            }
+            PanelFooter(kind: kind)
+        }
+        .frame(width: panelWidth)
+        .fixedSize(horizontal: false, vertical: true)
+        .environment(actions)
+        .environment(\.colorScheme, .dark)
+    }
+}
+
+// MARK: - CPU
+
+struct CPUPanelView: View {
+    var monitor: SystemMonitor
+
+    var body: some View {
+        VStack(spacing: 0) {
+            PanelSection(title: "CPU") {
+                HStack(spacing: 6) {
+                    ChartBox(height: 84) {
+                        CPUHistoryChart(points: monitor.cpuHistory.values, capacity: SystemMonitor.historyCapacity)
+                    }
+                    ChartBox(height: 84) {
+                        CoreBarsChart(cores: monitor.cpu.cores)
+                            .padding(.horizontal, 2)
+                    }
+                    .frame(width: 78)
+                }
+                VStack(spacing: 3) {
+                    StatRow(label: "User", value: Fmt.percent(monitor.cpu.user), swatch: Color(Palette.user))
+                    StatRow(label: "System", value: Fmt.percent(monitor.cpu.system), swatch: Color(Palette.system))
+                    StatRow(label: "Idle", value: Fmt.percent(monitor.cpu.idle), swatch: Color.white.opacity(0.22))
+                }
+                .padding(.top, 4)
+                if let layout = monitor.coreLayout {
+                    Text("\(monitor.chipName) · \(layout.performance)P + \(layout.efficiency)E cores")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Color.panelSecondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 2)
+                }
+            }
+
+            PanelSection(title: "Processes") {
+                ProcessList(entries: monitor.processes.byCPU, value: { Fmt.cpuPercent($0.cpu) })
+            }
+
+            PanelSection(title: "Load Average") {
+                ChartBox(height: 74) {
+                    LoadChart(history: monitor.loadHistory.values, capacity: SystemMonitor.historyCapacity)
+                        .overlay(alignment: .bottom) {
+                            Text("Peak load: \(Fmt.load(monitor.peakLoad))")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .monospacedDigit()
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(Capsule().fill(.black.opacity(0.45)))
+                                .padding(.bottom, 4)
+                        }
+                }
+                HStack {
+                    LoadLegend(color: Palette.load1, label: "1m", value: monitor.load.one)
+                    Spacer()
+                    LoadLegend(color: Palette.load5, label: "5m", value: monitor.load.five)
+                    Spacer()
+                    LoadLegend(color: Palette.load15, label: "15m", value: monitor.load.fifteen)
+                }
+                .padding(.top, 2)
+            }
+
+            PanelSection(title: "Uptime", showsDivider: false) {
+                Text(Fmt.uptime(monitor.uptime))
+                    .font(.system(size: 12.5))
+                    .monospacedDigit()
+                    .frame(maxWidth: .infinity)
+            }
+        }
+    }
+}
+
+private struct LoadLegend: View {
+    var color: NSColor
+    var label: String
+    var value: Double
+    var body: some View {
+        HStack(spacing: 5) {
+            RoundedRectangle(cornerRadius: 2.5).fill(Color(color)).frame(width: 9, height: 9)
+            Text(label).foregroundStyle(Color.panelSecondary)
+            Text(Fmt.load(value)).fontWeight(.semibold).monospacedDigit()
+        }
+        .font(.system(size: 12))
+    }
+}
+
+struct ProcessList: View {
+    var entries: [ProcessEntry]
+    var value: (ProcessEntry) -> String
+
+    var body: some View {
+        VStack(spacing: 3) {
+            if entries.isEmpty {
+                PlaceholderRows(count: processRows, text: "Sampling processes…")
+            } else {
+                ForEach(entries.prefix(processRows)) { entry in
+                    ProcessRowView(name: entry.name,
+                                   bundlePath: entry.bundlePath, executablePath: entry.executablePath,
+                                   value: value(entry))
+                }
+                ForEach(0..<max(0, processRows - entries.count), id: \.self) { _ in
+                    Color.clear.frame(height: 18)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Memory
+
+struct MemoryPanelView: View {
+    var monitor: SystemMonitor
+
+    var body: some View {
+        let m = monitor.memory
+        VStack(spacing: 0) {
+            PanelSection(title: "Pressure") {
+                Meter(fraction: m.pressure, color: Color(Palette.pressure(m.pressure)), height: 9)
+                    .padding(.bottom, 2)
+                StatRow(label: "Pressure", value: Fmt.percent(m.pressure), valueColor: Color(Palette.pressure(m.pressure)))
+                VStack(spacing: 3) {
+                    StatRow(label: "App Memory", value: Fmt.memory(m.app))
+                    StatRow(label: "Wired", value: Fmt.memory(m.wired))
+                    StatRow(label: "Compressed", value: Fmt.memory(m.compressed))
+                    StatRow(label: "Cached Files", value: Fmt.memory(m.cached))
+                }
+                .padding(.top, 4)
+            }
+
+            PanelSection(title: "Memory") {
+                StackedBar(segments: [
+                    .init(id: "wired", value: Double(m.wired), color: Color(Palette.wired)),
+                    .init(id: "active", value: Double(m.active), color: Color(Palette.active)),
+                    .init(id: "compressed", value: Double(m.compressed), color: Color(Palette.compressed)),
+                    .init(id: "free", value: Double(m.available), color: Color.white.opacity(0.10)),
+                ])
+                .padding(.bottom, 3)
+                VStack(spacing: 3) {
+                    StatRow(label: "Wired", value: Fmt.memory(m.wired), swatch: Color(Palette.wired))
+                    StatRow(label: "Active", value: Fmt.memory(m.active), swatch: Color(Palette.active))
+                    StatRow(label: "Compressed", value: Fmt.memory(m.compressed), swatch: Color(Palette.compressed))
+                    StatRow(label: "Free", value: Fmt.memory(m.available), swatch: Color.white.opacity(0.22))
+                }
+                HStack {
+                    Text("Used \(Fmt.memory(m.used)) of \(Fmt.memory(m.total, digits: 0)) · inactive \(Fmt.memory(m.inactive))")
+                    Spacer()
+                    Text(Fmt.percent(m.usedFraction))
+                }
+                .font(.system(size: 10.5))
+                .monospacedDigit()
+                .foregroundStyle(Color.panelSecondary)
+                .padding(.top, 2)
+            }
+
+            PanelSection(title: "Processes") {
+                ProcessList(entries: monitor.processes.byMemory, value: { Fmt.memory($0.memory) })
+            }
+
+            PanelSection(title: "Swap") {
+                let fraction = m.swapTotal > 0 ? Double(m.swapUsed) / Double(m.swapTotal) : 0
+                Meter(fraction: fraction, color: Color(Palette.wired), height: 9)
+                Text(m.swapTotal > 0 ? "\(Fmt.memory(m.swapUsed)) of \(Fmt.memory(m.swapTotal))" : "No swap in use")
+                    .font(.system(size: 12.5))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.panelSecondary)
+            }
+
+            PanelSection(title: "Pages", showsDivider: false) {
+                StatRow(label: "Page Ins", value: Fmt.rate(m.pageInsPerSecond))
+                StatRow(label: "Page Outs", value: Fmt.rate(m.pageOutsPerSecond))
+            }
+        }
+    }
+}
+
+// MARK: - Network
+
+struct NetworkPanelView: View {
+    var monitor: SystemMonitor
+    var settings: AppSettings
+
+    var body: some View {
+        let n = monitor.network
+        VStack(spacing: 0) {
+            PanelSection(title: "Network") {
+                PublicIPRow(monitor: monitor, auto: settings.autoFetchPublicIP)
+            }
+
+            PanelSection {
+                HStack(spacing: 7) {
+                    Image(systemName: symbol(for: n.primary?.kind))
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color(Palette.accent))
+                    Text(n.primary?.displayName ?? "No connection")
+                        .font(.system(size: 13, weight: .semibold))
+                    Spacer()
+                    Text(n.primary?.isConnected == true ? "Connected" : "Offline")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(n.primary?.isConnected == true ? Color(Palette.good) : Color.panelSecondary)
+                }
+                if let primary = n.primary {
+                    HStack {
+                        Text(primary.ipv4 ?? "—")
+                            .textSelection(.enabled)
+                        Spacer()
+                        Text(primary.bsdName)
+                    }
+                    .font(.system(size: 12))
+                    .monospacedDigit()
+                    .foregroundStyle(Color.panelSecondary)
+                }
+                ChartBox(height: 92) {
+                    NetworkChart(points: monitor.netHistory.values, capacity: SystemMonitor.historyCapacity)
+                }
+                .padding(.top, 2)
+                HStack {
+                    PeakLabel(color: Palette.upload, arrow: "arrow.up", value: monitor.peakUpload)
+                    Spacer()
+                    PeakLabel(color: Palette.download, arrow: "arrow.down", value: monitor.peakDownload)
+                }
+                HStack {
+                    RateLabel(arrow: "arrow.up", color: Palette.upload, value: n.uploadRate)
+                    Spacer()
+                    RateLabel(arrow: "arrow.down", color: Palette.download, value: n.downloadRate)
+                }
+                .padding(.top, 2)
+            }
+
+            PanelSection(title: "Interfaces", showsDivider: settings.showNetworkProcesses) {
+                let others = n.interfaces.filter { $0.bsdName != n.primaryInterface }
+                if others.isEmpty {
+                    Text("No other interfaces").font(.system(size: 12)).foregroundStyle(Color.panelSecondary)
+                }
+                ForEach(others.prefix(7)) { iface in
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(iface.isConnected ? Color(Palette.good) : Color.white.opacity(0.22))
+                            .frame(width: 6, height: 6)
+                        Text(iface.displayName)
+                            .foregroundStyle(iface.isConnected ? Color.primary : Color.panelSecondary)
+                        Spacer()
+                        Text(iface.isConnected ? (iface.ipv4 ?? "Connected") : "Not connected")
+                            .foregroundStyle(Color.panelSecondary)
+                            .monospacedDigit()
+                    }
+                    .font(.system(size: 12))
+                    .lineLimit(1)
+                }
+            }
+
+            if settings.showNetworkProcesses {
+                PanelSection(title: "Processes", showsDivider: false) {
+                    HStack {
+                        Spacer()
+                        Image(systemName: "arrow.up").frame(minWidth: 54, alignment: .trailing)
+                        Image(systemName: "arrow.down").frame(minWidth: 62, alignment: .trailing)
+                    }
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(Color.panelSecondary)
+                    VStack(spacing: 3) {
+                        if monitor.traffic.isEmpty {
+                            PlaceholderRows(count: 5, text: monitor.trafficLoading ? "Sampling with nettop…" : "No network activity")
+                        } else {
+                            ForEach(monitor.traffic.prefix(5)) { row in
+                                ProcessRowView(name: row.name, bundlePath: row.bundlePath, executablePath: row.executablePath,
+                                               value: Fmt.rate(row.up), secondValue: Fmt.rate(row.down))
+                            }
+                            ForEach(0..<max(0, 5 - monitor.traffic.count), id: \.self) { _ in
+                                Color.clear.frame(height: 18)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func symbol(for kind: NetworkInterfaceInfo.Kind?) -> String {
+        switch kind {
+        case .wifi: "wifi"
+        case .ethernet: "cable.connector.horizontal"
+        case .cellular: "antenna.radiowaves.left.and.right"
+        case .vpn: "lock.shield"
+        case .bridge: "bolt.horizontal"
+        default: "network"
+        }
+    }
+}
+
+private struct PublicIPRow: View {
+    var monitor: SystemMonitor
+    var auto: Bool
+
+    var body: some View {
+        HStack {
+            Text("Public IP").foregroundStyle(Color.panelSecondary)
+            Spacer()
+            switch monitor.publicIP {
+            case .hidden:
+                Button("Look up") { monitor.fetchPublicIP() }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(Color(Palette.accent))
+                    .help("Contacts api.ipify.org once to learn your public IP address")
+            case .loading:
+                ProgressView().controlSize(.small)
+            case .value(let ip):
+                Text(ip).fontWeight(.semibold).monospacedDigit().textSelection(.enabled)
+                if !auto {
+                    Button { monitor.hidePublicIP() } label: { Image(systemName: "eye.slash") }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(Color.panelSecondary)
+                        .help("Hide")
+                }
+            case .failed:
+                Button("Retry") { monitor.fetchPublicIP() }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(Color(Palette.warn))
+            }
+        }
+        .font(.system(size: 12.5))
+        .frame(height: 18)
+    }
+}
+
+private struct PeakLabel: View {
+    var color: NSColor
+    var arrow: String
+    var value: Double
+    var body: some View {
+        HStack(spacing: 4) {
+            RoundedRectangle(cornerRadius: 2).fill(Color(color)).frame(width: 8, height: 8)
+            Text("Peak").foregroundStyle(Color.panelSecondary)
+            Image(systemName: arrow).font(.system(size: 8, weight: .bold)).foregroundStyle(Color.panelSecondary)
+            Text(Fmt.shortRate(value)).fontWeight(.semibold).monospacedDigit()
+        }
+        .font(.system(size: 10.5))
+    }
+}
+
+private struct RateLabel: View {
+    var arrow: String
+    var color: NSColor
+    var value: Double
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: arrow)
+                .font(.system(size: 11, weight: .bold))
+                .foregroundStyle(Color(color))
+            Text(Fmt.rate(value))
+                .font(.system(size: 13, weight: .semibold))
+                .monospacedDigit()
+        }
+    }
+}
+
+// MARK: - Battery
+
+struct BatteryPanelView: View {
+    var monitor: SystemMonitor
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let b = monitor.battery {
+                PanelSection(title: "Battery") {
+                    StatRow(label: b.state.rawValue, value: "\(b.percent)%", valueColor: color(b))
+                    Meter(fraction: Double(b.percent) / 100, color: color(b), height: 9)
+                        .padding(.bottom, 2)
+                    VStack(spacing: 3) {
+                        if b.state == .onBattery {
+                            StatRow(label: "Time Remaining", value: b.timeToEmpty.map(Fmt.duration) ?? "Calculating…")
+                        } else if b.state == .charging {
+                            StatRow(label: "Time to Full", value: b.timeToFull.map(Fmt.duration) ?? "Calculating…")
+                        }
+                        StatRow(label: "Power Source", value: b.onACPower ? "Power Adapter" : "Battery")
+                        if b.onACPower, let watts = b.adapterWatts {
+                            StatRow(label: "Adapter", value: b.adapterName.map { "\($0)" } ?? "\(watts) W")
+                        }
+                        if let power = b.batteryPower, abs(power) >= 0.05 {
+                            StatRow(label: power > 0 ? "Charging At" : "Discharging At", value: Fmt.watts(abs(power)))
+                        }
+                    }
+                }
+
+                PanelSection(title: "Health") {
+                    VStack(spacing: 3) {
+                        StatRow(label: "Maximum Capacity", value: b.health.map { Fmt.percent($0) } ?? "—")
+                        StatRow(label: "Cycles", value: b.cycleCount.map(String.init) ?? "—")
+                        StatRow(label: "Condition", value: b.condition ?? "—",
+                                valueColor: (b.condition ?? "Normal") == "Normal" ? .primary : Color(Palette.warn))
+                        if let t = b.temperature {
+                            StatRow(label: "Temperature", value: t.formatted(.number.precision(.fractionLength(1))) + " °C")
+                        }
+                        if let full = b.nominalCapacity, let design = b.designCapacity {
+                            StatRow(label: "Capacity", value: "\(full) / \(design) mAh")
+                        }
+                    }
+                }
+
+                PanelSection(title: "Apps Using Significant Energy", showsDivider: false) {
+                    let apps = monitor.processes.byEnergy.prefix(5)
+                    VStack(spacing: 3) {
+                        if apps.isEmpty {
+                            PlaceholderRows(count: 2, text: monitor.processes.processCount == 0 ? "Sampling…" : "No apps using significant energy")
+                        } else {
+                            ForEach(apps) { entry in
+                                ProcessRowView(name: entry.name, bundlePath: entry.bundlePath, executablePath: entry.executablePath,
+                                               value: "≈ " + Fmt.watts(entry.power))
+                            }
+                        }
+                    }
+                }
+            } else {
+                PanelSection(title: "Battery", showsDivider: false) {
+                    Text("No battery").foregroundStyle(Color.panelSecondary).frame(maxWidth: .infinity)
+                }
+            }
+        }
+    }
+
+    private func color(_ b: BatteryInfo) -> Color {
+        if b.onACPower && (b.state == .charging || b.state == .charged) { return Color(Palette.good) }
+        if b.percent <= 10 && !b.onACPower { return Color(Palette.bad) }
+        if b.isLow { return Color(Palette.warn) }
+        return Color(Palette.wired)
+    }
+}

@@ -31,6 +31,13 @@ final class PanelController: NSObject {
         self.actions = actions
         super.init()
         actions.closePanelHandler = { [weak self] in self?.close() }
+        actions.contentSizeChangedHandler = { [weak self] in
+            // Next runloop turn, once SwiftUI has applied the change, so `fittingSize` is current.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.isVisible, !self.offscreenTestMode else { return }
+                self.layout(animated: true)
+            }
+        }
     }
 
     var isVisible: Bool { panel?.isVisible == true }
@@ -159,8 +166,17 @@ final class PanelController: NSObject {
         x = min(max(x, visible.minX + 6), visible.maxX - width - 6)
         let top = min(itemFrame.minY, visible.maxY) - 6
         let frame = NSRect(x: x.rounded(), y: (top - height).rounded(), width: width, height: height.rounded())
-        if panel.frame != frame {
-            panel.setFrame(frame, display: true, animate: animated)
+        guard panel.frame != frame else { return }
+        if animated {
+            // Same duration as the SwiftUI expand / collapse animation; the content is pinned
+            // to the top, so the window edge and the rows move together.
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.22
+                ctx.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                panel.animator().setFrame(frame, display: true)
+            }
+        } else {
+            panel.setFrame(frame, display: true)
             hosting.frame = panel.contentView?.bounds ?? .zero
         }
     }

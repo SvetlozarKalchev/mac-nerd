@@ -58,6 +58,50 @@ enum Snapshotter {
         }
     }
 
+    /// Debug aid: `MacStats --snapshot-expanded <dir>` renders the memory and CPU panels
+    /// off-screen (no window, no status items) with their first process group collapsed and
+    /// expanded, writes PNGs to `<dir>` and quits.
+    static func runExpanded(into directory: URL, monitor: SystemMonitor, settings: AppSettings, actions: PanelActions) {
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        Task { @MainActor in
+            for kind in [WidgetKind.memory, .cpu] {
+                monitor.visiblePanel = kind
+                try? await Task.sleep(for: .seconds(kind == .memory ? 5 : 4))
+                let entries = kind == .memory ? monitor.processes.byMemory : monitor.processes.byCPU
+                guard let group = entries.first(where: { $0.processCount > 1 }) else {
+                    print("snapshot-expanded: no group in \(kind.rawValue) list"); continue
+                }
+                actions.expandedProcessGroups = []
+                let collapsed = await render(kind, monitor: monitor, settings: settings, actions: actions,
+                                             to: directory.appendingPathComponent("panel-\(kind.rawValue)-collapsed.png"))
+                actions.expandedProcessGroups = [group.id]
+                let expanded = await render(kind, monitor: monitor, settings: settings, actions: actions,
+                                            to: directory.appendingPathComponent("panel-\(kind.rawValue)-expanded.png"))
+                print("snapshot-expanded: \(kind.rawValue) group \(group.name) (\(group.processCount) proc, \(group.members.count) members) height \(collapsed) -> \(expanded)")
+            }
+            fflush(stdout)
+            monitor.visiblePanel = nil
+            NSApp.terminate(nil)
+        }
+    }
+
+    /// Renders one panel to `url`; returns its fitting height.
+    private static func render(_ kind: WidgetKind, monitor: SystemMonitor, settings: AppSettings, actions: PanelActions, to url: URL) async -> CGFloat {
+        let hosting = NSHostingView(rootView: PanelRoot(kind: kind, monitor: monitor, settings: settings, actions: actions))
+        hosting.appearance = NSAppearance(named: .darkAqua)
+        let size = hosting.fittingSize
+        let container = NSView(frame: NSRect(origin: .zero, size: size))
+        container.wantsLayer = true
+        container.layer?.backgroundColor = NSColor(white: 0.13, alpha: 1).cgColor
+        container.appearance = NSAppearance(named: .darkAqua)
+        hosting.frame = container.bounds
+        container.addSubview(hosting)
+        hosting.layoutSubtreeIfNeeded()
+        try? await Task.sleep(for: .milliseconds(400))
+        write(container, to: url, scale: 2)
+        return size.height
+    }
+
     private static func write(_ view: NSView, to url: URL, scale: CGFloat) {
         let size = view.bounds.size
         guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale),

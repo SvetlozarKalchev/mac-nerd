@@ -109,14 +109,33 @@ struct StackedBar: View {
 }
 
 struct ProcessRowView: View {
+    /// Leading disclosure column of the CPU / memory lists.
+    enum Disclosure {
+        /// No column (network / energy lists).
+        case none
+        /// Column kept for alignment, no chevron (single-process rows).
+        case leaf
+        case collapsed, expanded
+    }
+
     var name: String
     var bundlePath: String?
     var executablePath: String?
     var value: String
     var secondValue: String? = nil
+    var disclosure: Disclosure = .none
 
     var body: some View {
         HStack(spacing: 7) {
+            if disclosure != .none {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 8.5, weight: .bold))
+                    .foregroundStyle(Color.panelSecondary)
+                    .rotationEffect(.degrees(disclosure == .expanded ? 90 : 0))
+                    .opacity(disclosure == .leaf ? 0 : 1)
+                    .frame(width: ProcessRowMetrics.chevronWidth)
+                    .padding(.trailing, ProcessRowMetrics.chevronGap - 7)
+            }
             Image(nsImage: IconCache.icon(bundlePath: bundlePath, executablePath: executablePath))
                 .resizable()
                 .interpolation(.high)
@@ -139,6 +158,78 @@ struct ProcessRowView: View {
         .font(.system(size: 12.5))
         .lineLimit(1)
         .frame(height: 18)
+    }
+}
+
+enum ProcessRowMetrics {
+    static let chevronWidth: CGFloat = 9
+    /// Space between chevron and icon (less than the icon–name gap, so the chevron sits close).
+    static let chevronGap: CGFloat = 3
+    static let iconSize: CGFloat = 16
+    /// Leading inset of member rows: their names line up with the group's name.
+    static let memberIndent: CGFloat = chevronWidth + chevronGap + iconSize + 7
+    static let memberRowHeight: CGFloat = 15
+}
+
+/// The processes of an expanded group: indented under the group's name, smaller and dimmer,
+/// with a thin guide line below the group's icon.
+struct ProcessMemberRows: View {
+    var list: ProcessMemberList
+    /// Value in the group's value column (memory in the memory panel, CPU in the CPU panel).
+    var value: (ProcessMember) -> String
+    /// Optional secondary value left of it (memory in the CPU panel).
+    var detail: ((ProcessMember) -> String)?
+    var hiddenValue: String?
+
+    var body: some View {
+        VStack(spacing: 1) {
+            ForEach(list.shown) { member in
+                HStack(spacing: 5) {
+                    Text(member.name)
+                        .foregroundStyle(Color.primary.opacity(0.72))
+                        .truncationMode(.middle)
+                    Text(verbatim: "\(member.pid)")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(Color.white.opacity(0.34))
+                        .fixedSize()
+                    Spacer(minLength: 6)
+                    if let detail {
+                        Text(detail(member))
+                            .foregroundStyle(Color.white.opacity(0.45))
+                            .frame(minWidth: 50, alignment: .trailing)
+                    }
+                    Text(value(member))
+                        .foregroundStyle(Color.panelSecondary)
+                        .frame(minWidth: 54, alignment: .trailing)
+                }
+                .frame(height: ProcessRowMetrics.memberRowHeight)
+            }
+            if list.hiddenCount > 0 {
+                HStack(spacing: 5) {
+                    Text("+\(list.hiddenCount) more")
+                        .foregroundStyle(Color.white.opacity(0.45))
+                    Spacer(minLength: 6)
+                    if let hiddenValue {
+                        Text(hiddenValue)
+                            .foregroundStyle(Color.white.opacity(0.45))
+                            .frame(minWidth: 54, alignment: .trailing)
+                    }
+                }
+                .frame(height: ProcessRowMetrics.memberRowHeight)
+            }
+        }
+        .font(.system(size: 11))
+        .monospacedDigit()
+        .lineLimit(1)
+        .padding(.leading, ProcessRowMetrics.memberIndent)
+        .overlay(alignment: .leading) {
+            // Guide line under the group's icon.
+            Capsule()
+                .fill(Color.white.opacity(0.14))
+                .frame(width: 1.5)
+                .padding(.vertical, 2)
+                .padding(.leading, ProcessRowMetrics.chevronWidth + ProcessRowMetrics.chevronGap + ProcessRowMetrics.iconSize / 2 - 0.75)
+        }
     }
 }
 
@@ -391,6 +482,23 @@ private struct FooterButton: View {
 final class PanelActions {
     @ObservationIgnored var openSettingsHandler: () -> Void = {}
     @ObservationIgnored var closePanelHandler: () -> Void = {}
+    /// Called when the panel content changes height outside a sample tick (e.g. a group row
+    /// was expanded), so the window can be re-fitted.
+    @ObservationIgnored var contentSizeChangedHandler: () -> Void = {}
+
+    /// Expanded process groups, keyed by `ProcessEntry.id` (the app bundle path for groups), so
+    /// the state survives refreshes and re-sorting. Shared by the CPU and memory lists and kept
+    /// for the app's lifetime.
+    var expandedProcessGroups: Set<String> = []
+
+    /// Expands one group (collapsing any other: one open group keeps the tall memory panel on
+    /// small screens) or collapses it again.
+    func toggleProcessGroup(_ id: String) {
+        withAnimation(.snappy(duration: 0.22)) {
+            expandedProcessGroups = expandedProcessGroups.contains(id) ? [] : [id]
+        }
+        contentSizeChangedHandler()
+    }
 
     func openActivityMonitor() {
         closePanelHandler()

@@ -11,6 +11,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var optionDrag: OptionDragController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if let i = CommandLine.arguments.firstIndex(of: "--snapshot-expanded"), CommandLine.arguments.count > i + 1 {
+            // Off-screen only: no status items, no windows (see `Snapshotter.runExpanded`).
+            monitor.start()
+            Snapshotter.runExpanded(into: URL(fileURLWithPath: CommandLine.arguments[i + 1]), monitor: monitor, settings: settings, actions: actions)
+            return
+        }
         actions.openSettingsHandler = { [weak self] in self?.settingsWindow.show() }
         panel.onVisibilityChange = { [weak self] kind in self?.monitor.visiblePanel = kind }
         monitor.onTick = { [weak self] in

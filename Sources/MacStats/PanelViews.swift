@@ -24,6 +24,9 @@ struct PanelRoot: View {
         }
         .frame(width: panelWidth)
         .fixedSize(horizontal: false, vertical: true)
+        // Pin to the top: while the window animates to a new height, the content must not
+        // be centred in it.
+        .frame(maxHeight: .infinity, alignment: .top)
         .environment(actions)
         .environment(\.colorScheme, .dark)
     }
@@ -61,7 +64,7 @@ struct CPUPanelView: View {
             }
 
             PanelSection(title: "Processes") {
-                ProcessList(entries: monitor.processes.byCPU, value: { Fmt.cpuPercent($0.cpu) })
+                ProcessList(entries: monitor.processes.byCPU, order: .cpu)
             }
 
             PanelSection(title: "Load Average") {
@@ -112,7 +115,9 @@ private struct LoadLegend: View {
 
 struct ProcessList: View {
     var entries: [ProcessEntry]
-    var value: (ProcessEntry) -> String
+    /// Metric the list (and an expanded group's members) is sorted by.
+    var order: ProcessMemberList.Order
+    @Environment(PanelActions.self) private var actions
 
     var body: some View {
         VStack(spacing: 3) {
@@ -120,15 +125,58 @@ struct ProcessList: View {
                 PlaceholderRows(count: processRows, text: "Sampling processes…")
             } else {
                 ForEach(entries.prefix(processRows)) { entry in
-                    ProcessRowView(name: entry.name,
-                                   bundlePath: entry.bundlePath, executablePath: entry.executablePath,
-                                   value: value(entry))
+                    ProcessGroupRow(entry: entry, order: order,
+                                    expanded: entry.processCount > 1 && actions.expandedProcessGroups.contains(entry.id),
+                                    toggle: { actions.toggleProcessGroup(entry.id) })
                 }
                 ForEach(0..<max(0, processRows - entries.count), id: \.self) { _ in
                     Color.clear.frame(height: 18)
                 }
             }
         }
+    }
+}
+
+/// A process list row; rows that group several processes get a chevron and expand inline to
+/// list their processes.
+private struct ProcessGroupRow: View {
+    var entry: ProcessEntry
+    var order: ProcessMemberList.Order
+    var expanded: Bool
+    var toggle: () -> Void
+    @State private var hovering = false
+
+    private var isGroup: Bool { entry.processCount > 1 }
+
+    var body: some View {
+        VStack(spacing: 2) {
+            ProcessRowView(name: entry.name,
+                           bundlePath: entry.bundlePath, executablePath: entry.executablePath,
+                           value: format(cpu: entry.cpu, memory: entry.memory),
+                           disclosure: isGroup ? (expanded ? .expanded : .collapsed) : .leaf)
+                .contentShape(Rectangle())
+                .background(
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(Color.white.opacity(isGroup && hovering ? 0.07 : 0))
+                        .padding(.horizontal, -4)
+                        .padding(.vertical, -1)
+                )
+                .onHover { hovering = $0 }
+                .onTapGesture { if isGroup { toggle() } }
+                .help(isGroup ? (expanded ? "Hide processes" : "Show the \(entry.processCount) processes") : "")
+            if expanded, !entry.members.isEmpty {
+                let list = ProcessMemberList(entry.members, order: order)
+                ProcessMemberRows(list: list,
+                                  value: { format(cpu: $0.cpu, memory: $0.memory) },
+                                  detail: order == .cpu ? { Fmt.memory($0.memory) } : nil,
+                                  hiddenValue: format(cpu: list.hiddenCPU, memory: list.hiddenMemory))
+                    .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: -6)), removal: .opacity))
+            }
+        }
+    }
+
+    private func format(cpu: Double, memory: UInt64) -> String {
+        order == .cpu ? Fmt.cpuPercent(cpu) : Fmt.memory(memory)
     }
 }
 
@@ -179,7 +227,7 @@ struct MemoryPanelView: View {
             }
 
             PanelSection(title: "Processes") {
-                ProcessList(entries: monitor.processes.byMemory, value: { Fmt.memory($0.memory) })
+                ProcessList(entries: monitor.processes.byMemory, order: .memory)
             }
 
             PanelSection(title: "Swap") {

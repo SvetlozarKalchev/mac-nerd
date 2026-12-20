@@ -18,6 +18,58 @@ public struct ProcessEntry: Sendable, Identifiable, Equatable {
     public var processCount: Int
     /// Approximate power in watts from `ri_energy_nj` deltas (0 when unavailable, e.g. other users' processes).
     public var power: Double = 0
+    /// The individual processes of a group (same sample, unsorted); empty for single-process rows.
+    /// Only filled for the entries in a snapshot's lists.
+    public var members: [ProcessMember] = []
+}
+
+/// One process inside a grouped `ProcessEntry`.
+public struct ProcessMember: Sendable, Identifiable, Equatable {
+    public var pid: pid_t
+    /// Executable name (e.g. "Google Chrome Helper (Renderer)").
+    public var name: String
+    public var cpu: Double
+    public var memory: UInt64
+    public var id: pid_t { pid }
+    public init(pid: pid_t, name: String, cpu: Double, memory: UInt64) {
+        self.pid = pid; self.name = name; self.cpu = cpu; self.memory = memory
+    }
+}
+
+/// What an expanded group row shows: its biggest members and a summary of the rest.
+public struct ProcessMemberList: Sendable, Equatable {
+    public enum Order: Sendable { case memory, cpu }
+
+    public var shown: [ProcessMember]
+    /// Members not shown ("+N more").
+    public var hiddenCount: Int
+    public var hiddenMemory: UInt64
+    public var hiddenCPU: Double
+
+    /// Default number of members shown under an expanded group.
+    public static let defaultLimit = 10
+
+    /// Sorts `members` by `order` (descending; ties by the other metric, then pid, so equal
+    /// rows don't swap between refreshes) and keeps the first `limit`.
+    public init(_ members: [ProcessMember], order: Order, limit: Int = defaultLimit) {
+        let sorted = members.sorted { a, b in
+            switch order {
+            case .memory:
+                if a.memory != b.memory { return a.memory > b.memory }
+                if a.cpu != b.cpu { return a.cpu > b.cpu }
+            case .cpu:
+                if a.cpu != b.cpu { return a.cpu > b.cpu }
+                if a.memory != b.memory { return a.memory > b.memory }
+            }
+            return a.pid < b.pid
+        }
+        let limit = max(0, limit)
+        shown = Array(sorted.prefix(limit))
+        let rest = sorted.dropFirst(limit)
+        hiddenCount = rest.count
+        hiddenMemory = rest.reduce(0) { $0 + $1.memory }
+        hiddenCPU = rest.reduce(0) { $0 + $1.cpu }
+    }
 }
 
 public struct ProcessSnapshot: Sendable, Equatable {
@@ -83,6 +135,9 @@ public actor ProcessSampler {
 
         var rows: [ProcessEntry] = []
         rows.reserveCapacity(pids.count)
+        /// Executable name per row (parallel to `rows`; rows get renamed to their app below).
+        var rowNames: [String] = []
+        rowNames.reserveCapacity(pids.count)
         var failed: [pid_t] = []
 
         for pid in pids where pid >= 0 {
@@ -126,6 +181,7 @@ public actor ProcessSampler {
                                      pid: pid, cpu: cpu, memory: info.ri_phys_footprint,
                                      bundlePath: grouped ?? pathInfo.iconBundle ?? pathInfo.bundle,
                                      executablePath: pathInfo.path, processCount: 1, power: power))
+            rowNames.append(pathInfo.name)
         }
         // proc_pid_rusage is refused for processes of other users (WindowServer, root daemons…).
         // For those, CPU comes from the setuid `/bin/ps` (decaying %CPU average); memory is the
@@ -156,6 +212,7 @@ public actor ProcessSampler {
                                          pid: pid, cpu: stat.cpu, memory: topFootprints[pid] ?? stat.rss,
                                          bundlePath: grouped ?? pathInfo.iconBundle ?? pathInfo.bundle,
                                          executablePath: pathInfo.path, processCount: 1))
+                rowNames.append(pathInfo.name)
             }
         }
 
@@ -179,26 +236,52 @@ public actor ProcessSampler {
             }
         }
 
+        let all = Self.merge(rows)
+        let byCPU = wall > 0 ? Array(all.sorted { $0.cpu > $1.cpu }.prefix(limit)) : []
+        let byMemory = Array(all.sorted { $0.memory > $1.memory }.prefix(limit))
+        let byEnergy = wall > 0 ? Array(all.filter { $0.power >= ProcessSnapshot.significantPower }
+            .sorted { $0.power > $1.power }.prefix(limit)) : []
+        // Member lists only for the groups that are actually shown (same sample, no extra calls).
+        let shownGroups = Set((byCPU + byMemory).lazy.filter { $0.processCount > 1 }.map(\.id))
+        let members = shownGroups.isEmpty ? [:] : Self.members(of: shownGroups, rows: rows, names: rowNames)
+        func attach(_ list: [ProcessEntry]) -> [ProcessEntry] {
+            list.map { entry in
+                var entry = entry
+                if entry.processCount > 1 { entry.members = members[entry.id] ?? [] }
+                return entry
+            }
+        }
+        return ProcessSnapshot(byCPU: attach(byCPU), byMemory: attach(byMemory), byEnergy: byEnergy, processCount: rows.count)
+    }
+
+    /// Merges rows with the same `id` (app) into one entry: CPU, power and memory are summed,
+    /// the lowest pid (usually the app itself) provides pid / executable path.
+    static func merge(_ rows: [ProcessEntry]) -> [ProcessEntry] {
         var merged: [String: ProcessEntry] = [:]
+        merged.reserveCapacity(rows.count)
         for row in rows {
             if var existing = merged[row.id] {
                 existing.cpu += row.cpu
                 existing.power += row.power
                 existing.memory += row.memory
                 existing.processCount += 1
-                // Prefer the main process (lowest pid usually is the app itself) for pid / path.
                 if row.pid < existing.pid { existing.pid = row.pid; existing.executablePath = row.executablePath }
                 merged[row.id] = existing
             } else {
                 merged[row.id] = row
             }
         }
-        let all = Array(merged.values)
-        let byCPU = wall > 0 ? Array(all.sorted { $0.cpu > $1.cpu }.prefix(limit)) : []
-        let byMemory = Array(all.sorted { $0.memory > $1.memory }.prefix(limit))
-        let byEnergy = wall > 0 ? Array(all.filter { $0.power >= ProcessSnapshot.significantPower }
-            .sorted { $0.power > $1.power }.prefix(limit)) : []
-        return ProcessSnapshot(byCPU: byCPU, byMemory: byMemory, byEnergy: byEnergy, processCount: rows.count)
+        return Array(merged.values)
+    }
+
+    /// Group id → its processes, for the given groups only. `names` is parallel to `rows`.
+    static func members(of groups: Set<String>, rows: [ProcessEntry], names: [String]) -> [String: [ProcessMember]] {
+        var result: [String: [ProcessMember]] = [:]
+        for (i, row) in rows.enumerated() where groups.contains(row.id) {
+            let name = i < names.count ? names[i] : row.name
+            result[row.id, default: []].append(ProcessMember(pid: row.pid, name: name, cpu: row.cpu, memory: row.memory))
+        }
+        return result
     }
 
     /// Name / bundle lookup for a pid (used to label nettop rows).

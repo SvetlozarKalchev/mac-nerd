@@ -98,6 +98,15 @@ import Testing
         #expect(snap.processCount > 50)
         #expect(snap.byMemory.count == 5)
         #expect(snap.byMemory.first!.memory >= snap.byMemory.last!.memory)
+        // Groups carry their members (from the same sample); single processes don't.
+        for entry in snap.byMemory + snap.byCPU {
+            if entry.processCount > 1 {
+                #expect(entry.members.count == entry.processCount)
+                #expect(entry.members.reduce(0) { $0 + $1.memory } == entry.memory)
+            } else {
+                #expect(entry.members.isEmpty)
+            }
+        }
     }
 }
 
@@ -366,5 +375,57 @@ import Testing
         let owners = ProcessGrouping.owningApps(nodes)
         #expect(owners[50] == claude)
         #expect(owners[60] == .some(nil))
+    }
+}
+
+@Suite struct ProcessMemberTests {
+    private func row(_ id: String, _ pid: pid_t, cpu: Double = 0, mem: UInt64 = 0) -> ProcessEntry {
+        ProcessEntry(id: id, name: id, pid: pid, cpu: cpu, memory: mem, bundlePath: nil, executablePath: "/x/\(pid)", processCount: 1)
+    }
+
+    @Test func mergeSumsAndKeepsLowestPid() {
+        let rows = [row("A", 30, cpu: 1, mem: 100), row("A", 10, cpu: 2, mem: 50), row("B", 5, cpu: 4, mem: 7)]
+        let merged = Dictionary(uniqueKeysWithValues: ProcessSampler.merge(rows).map { ($0.id, $0) })
+        #expect(merged["A"]?.processCount == 2)
+        #expect(merged["A"]?.memory == 150)
+        #expect(merged["A"]?.cpu == 3)
+        #expect(merged["A"]?.pid == 10)
+        #expect(merged["A"]?.executablePath == "/x/10")
+        #expect(merged["B"]?.processCount == 1)
+    }
+
+    @Test func membersOnlyForRequestedGroupsWithExecutableNames() {
+        let rows = [row("A", 30, mem: 100), row("A", 10, mem: 50), row("B", 5, mem: 7), row("C", 6), row("C", 7)]
+        let names = ["Helper (Renderer)", "App", "b", "c1", "c2"]
+        let members = ProcessSampler.members(of: ["A", "B"], rows: rows, names: names)
+        #expect(members["C"] == nil)
+        #expect(Set(members["A"]?.map(\.name) ?? []) == ["Helper (Renderer)", "App"])
+        #expect(members["A"]?.first { $0.pid == 30 }?.memory == 100)
+        #expect(members["B"]?.count == 1)
+    }
+
+    @Test func memberListSortsByMemoryAndTruncates() {
+        let members = (1...14).map { ProcessMember(pid: pid_t($0), name: "p\($0)", cpu: Double(15 - $0), memory: UInt64($0) * 10) }
+        let list = ProcessMemberList(members, order: .memory, limit: 10)
+        #expect(list.shown.map(\.pid) == [14, 13, 12, 11, 10, 9, 8, 7, 6, 5])
+        #expect(list.hiddenCount == 4)
+        #expect(list.hiddenMemory == 10 + 20 + 30 + 40)
+        #expect(list.hiddenCPU == 14 + 13 + 12 + 11)
+
+        let byCPU = ProcessMemberList(members, order: .cpu, limit: 3)
+        #expect(byCPU.shown.map(\.pid) == [1, 2, 3])
+        #expect(byCPU.hiddenCount == 11)
+    }
+
+    @Test func memberListNoTruncationAndStableTies() {
+        let members = [ProcessMember(pid: 9, name: "x", cpu: 0, memory: 5),
+                       ProcessMember(pid: 3, name: "x", cpu: 0, memory: 5),
+                       ProcessMember(pid: 4, name: "y", cpu: 1, memory: 5)]
+        let list = ProcessMemberList(members, order: .memory)
+        #expect(list.shown.map(\.pid) == [4, 3, 9])
+        #expect(list.hiddenCount == 0)
+        #expect(list.hiddenMemory == 0)
+        #expect(ProcessMemberList([], order: .cpu).shown.isEmpty)
+        #expect(ProcessMemberList(members, order: .cpu, limit: 0).hiddenCount == 3)
     }
 }

@@ -249,21 +249,29 @@ struct CPUHistoryChart: View {
 
 struct CoreBarsChart: View {
     var cores: [CoreLoad]
+    var topology: CPUTopology
 
     var body: some View {
         Canvas { ctx, size in
-            guard !cores.isEmpty else { return }
-            let gap: CGFloat = 2
-            let w = max(1, (size.width - gap * CGFloat(cores.count + 1)) / CGFloat(cores.count))
+            let groups = CoreLayout.groups(topology: topology, coreCount: cores.count)
+            let count = groups.reduce(0) { $0 + $1.count }
+            guard count > 0 else { return }
+            let gap: CGFloat = 2, groupGap: CGFloat = 5
+            let w = max(1, (size.width - gap * CGFloat(count + 1) - (groupGap - gap) * CGFloat(groups.count - 1)) / CGFloat(count))
             let h = size.height - 6
-            for (i, core) in cores.enumerated() {
-                let x = gap + CGFloat(i) * (w + gap)
-                let track = CGRect(x: x, y: 3, width: w, height: h)
-                ctx.fill(Path(roundedRect: track, cornerRadius: 1.5), with: .color(.white.opacity(0.05)))
-                let uh = min(1, core.user) * h
-                let sh = min(1 - min(1, core.user), core.system) * h
-                ctx.fill(Path(CGRect(x: x, y: 3 + h - uh, width: w, height: uh)), with: .color(Color(Palette.user)))
-                ctx.fill(Path(CGRect(x: x, y: 3 + h - uh - sh, width: w, height: sh)), with: .color(Color(Palette.system)))
+            var x = gap
+            for (g, group) in groups.enumerated() {
+                if g > 0 { x += groupGap - gap }
+                for index in group {
+                    let core = cores[index]
+                    let track = CGRect(x: x, y: 3, width: w, height: h)
+                    ctx.fill(Path(roundedRect: track, cornerRadius: 1.5), with: .color(.white.opacity(0.05)))
+                    let uh = min(1, core.user) * h
+                    let sh = min(1 - min(1, core.user), core.system) * h
+                    ctx.fill(Path(CGRect(x: x, y: 3 + h - uh, width: w, height: uh)), with: .color(Color(Palette.user)))
+                    ctx.fill(Path(CGRect(x: x, y: 3 + h - uh - sh, width: w, height: sh)), with: .color(Color(Palette.system)))
+                    x += w + gap
+                }
             }
         }
     }

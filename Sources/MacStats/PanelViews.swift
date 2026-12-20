@@ -41,7 +41,7 @@ struct CPUPanelView: View {
                         CPUHistoryChart(points: monitor.cpuHistory.values, capacity: SystemMonitor.historyCapacity)
                     }
                     ChartBox(height: 84) {
-                        CoreBarsChart(cores: monitor.cpu.cores)
+                        CoreBarsChart(cores: monitor.cpu.cores, topology: monitor.topology)
                             .padding(.horizontal, 2)
                     }
                     .frame(width: 78)
@@ -52,13 +52,11 @@ struct CPUPanelView: View {
                     StatRow(label: "Idle", value: Fmt.percent(monitor.cpu.idle), swatch: Color.white.opacity(0.22))
                 }
                 .padding(.top, 4)
-                if let layout = monitor.coreLayout {
-                    Text("\(monitor.chipName) · \(layout.performance)P + \(layout.efficiency)E cores")
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(Color.panelSecondary)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 2)
-                }
+                Text("\(monitor.chipName) · \(monitor.topology.label)")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Color.panelSecondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 2)
             }
 
             PanelSection(title: "Processes") {

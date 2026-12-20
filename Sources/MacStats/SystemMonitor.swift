@@ -55,7 +55,8 @@ final class SystemMonitor {
     let hasBattery = BatteryReader.hasBattery
 
     let chipName = SystemInfo.chipName
-    let coreLayout = SystemInfo.coreLayout
+    /// Core clusters (perf levels), highest-performing first, with their CPU indices.
+    let topology = CPUTopology.current()
 
     /// Which panel is currently on screen (drives the expensive samplers).
     var visiblePanel: WidgetKind? {

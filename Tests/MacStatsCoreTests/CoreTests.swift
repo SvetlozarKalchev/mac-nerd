@@ -149,3 +149,43 @@ import Testing
         #expect(b.condition == "Service Recommended")
     }
 }
+
+@Suite struct CPUTopologyTests {
+    @Test func labels() {
+        let one = CPUTopology.build(levels: [("Performance", 8)], cpus: nil, totalCPUs: 8)
+        #expect(one.label == "8 cores")
+        let two = CPUTopology.build(levels: [("Super", 6), ("Performance", 12)], cpus: nil, totalCPUs: 18)
+        #expect(two.label == "6 Super + 12 Performance cores")
+        let three = CPUTopology.build(levels: [("Super", 2), ("Performance", 4), ("Efficiency", 4)], cpus: nil, totalCPUs: 10)
+        #expect(three.label == "2 Super + 4 Performance + 4 Efficiency cores")
+    }
+
+    @Test func m5ProMappingFromDeviceTree() {
+        // M5 Pro: cpu0-11 are cluster type "M" (Performance), cpu12-17 type "P" (Super).
+        let cpus = (0..<18).map { (id: $0, clusterType: $0 < 12 ? "M" : "P") }
+        let t = CPUTopology.build(levels: [("Super", 6), ("Performance", 12)], cpus: cpus, totalCPUs: 18)
+        #expect(t.levels[0].name == "Super" && t.levels[0].cpuIndices == Array(12..<18))
+        #expect(t.levels[1].name == "Performance" && t.levels[1].cpuIndices == Array(0..<12))
+        #expect(CoreLayout.groups(topology: t, coreCount: 18) == [Array(12..<18), Array(0..<12)])
+    }
+
+    @Test func fallbackOrderWithoutDeviceTree() {
+        // M4 Mac mini style: 4 Performance + 6 Efficiency, efficiency cluster numbered first.
+        let t = CPUTopology.build(levels: [("Performance", 4), ("Efficiency", 6)], cpus: nil, totalCPUs: 10)
+        #expect(t.levels[0].cpuIndices == Array(6..<10))
+        #expect(t.levels[1].cpuIndices == Array(0..<6))
+        // Mismatched core count -> single group.
+        #expect(CoreLayout.groups(topology: t, coreCount: 12) == [Array(0..<12)])
+    }
+
+    @Test func barMetrics() {
+        let m18 = CoreLayout.metrics(groupSizes: [6, 12])
+        #expect(m18.barWidth == 5)
+        #expect(m18.innerWidth == 5 * 18 + 17 + 2) // 109 pt
+        let m10 = CoreLayout.metrics(groupSizes: [4, 6])
+        #expect(m10.barWidth == 8) // capped
+        let m64 = CoreLayout.metrics(groupSizes: [64])
+        #expect(m64.barWidth == 2) // floor
+        #expect((m18.barWidth * 2).rounded() == m18.barWidth * 2) // whole pixels at 2x
+    }
+}

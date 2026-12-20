@@ -35,7 +35,7 @@ Menu bar (each is its own status item, ~22 pt tall, drawn with the menu bar's li
 
 | Widget  | Content |
 |---------|---------|
-| CPU     | vertical "CPU" label + 18-sample bar history (user stacked under system) |
+| CPU     | vertical "CPU" label + one bar per logical core (user stacked under system, lightly smoothed), grouped by perf level (highest first, e.g. 6 Super │ 12 Performance) from `hw.perflevelN` + the IODeviceTree `cpus` cluster types; bar width adapts to the core count (0.5 pt steps, 2–8 pt) |
 | Memory  | vertical "MEM" label + vertical usage bar (tinted by memory pressure) + `U:` used / `F:` free |
 | Network | ↑/↓ arrows (light up when active) + upload / download rate, auto-scaled (KB/s, MB/s, GB/s) |
 | Battery | battery glyph filled to the charge level (green on AC when charging/charged, orange ≤ 20 %, red ≤ 10 % on battery), bolt while charging, + percentage. Only on Macs with a battery |

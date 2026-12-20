@@ -20,7 +20,7 @@ enum Snapshotter {
                 return (["battery-charging", "battery-low", "battery-normal"][i], v)
             }
             for (name, view) in demo + [("cpu", CPUWidgetView() as StatusWidgetView), ("memory", MemoryWidgetView()), ("network", NetworkWidgetView()), ("battery", BatteryWidgetView())] {
-                if let v = view as? CPUWidgetView { v.samples = Array(monitor.cpuHistory.values.suffix(v.sampleCount)) }
+                if let v = view as? CPUWidgetView { v.groups = CoreLayout.groups(topology: monitor.topology, coreCount: monitor.cpu.cores.count); v.cores = monitor.cpu.cores }
                 if let v = view as? MemoryWidgetView { v.sample = monitor.memory }
                 if name == "battery", let v = view as? BatteryWidgetView { v.info = monitor.battery }
                 if let v = view as? NetworkWidgetView { v.upload = monitor.network.uploadRate; v.download = monitor.network.downloadRate }

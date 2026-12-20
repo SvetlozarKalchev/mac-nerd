@@ -60,10 +60,4 @@ public enum SystemInfo {
         Int(Sysctl.int32("hw.logicalcpu") ?? 1)
     }
 
-    /// Performance / efficiency core counts on Apple silicon (perflevel0 = P, perflevel1 = E).
-    public static var coreLayout: (performance: Int, efficiency: Int)? {
-        guard let p = Sysctl.int32("hw.perflevel0.logicalcpu") else { return nil }
-        let e = Sysctl.int32("hw.perflevel1.logicalcpu") ?? 0
-        return (Int(p), Int(e))
-    }
 }

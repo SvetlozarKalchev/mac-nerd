@@ -60,49 +60,77 @@ class StatusWidgetView: NSView {
 
 // MARK: - CPU
 
+/// One bar per logical core (user stacked under system), grouped by perf level
+/// (e.g. Super | Performance) with a small gap between groups.
 final class CPUWidgetView: StatusWidgetView {
-    var samples: [CPUPoint] = [] { didSet { needsDisplay = true } }
-    var sampleCount = 18
+    var groups: [[Int]] = [] { didSet { recomputeMetrics() } }
+    /// Latest per-core loads; lightly smoothed for display so bars don't flicker.
+    var cores: [CoreLoad] = [] {
+        didSet {
+            if displayed.count != cores.count {
+                displayed = cores
+            } else {
+                let a = 0.7 // weight of the newest sample
+                displayed = zip(displayed, cores).map { old, new in
+                    CoreLoad(user: old.user * (1 - a) + new.user * a, system: old.system * (1 - a) + new.system * a, idle: 0)
+                }
+            }
+            if groups.isEmpty || groups.reduce(0, { $0 + $1.count }) != cores.count { groups = [Array(0..<cores.count)] }
+            needsDisplay = true
+        }
+    }
+    private var displayed: [CoreLoad] = []
+    private var metrics = CoreLayout.metrics(groupSizes: [SystemInfo.logicalCoreCount])
 
-    private let barWidth: CGFloat = 2.5
-    private let barGap: CGFloat = 1
-    private var graphWidth: CGFloat { CGFloat(sampleCount) * (barWidth + barGap) + barGap + 2 }
+    private let border: CGFloat = 2 // 1 pt outline + 1 pt padding on each side
+    private var graphWidth: CGFloat { CGFloat(metrics.innerWidth) + border * 2 }
     override var preferredWidth: CGFloat { 4 + 7 + 3 + graphWidth + 4 }
+
+    private func recomputeMetrics() {
+        metrics = CoreLayout.metrics(groupSizes: groups.map(\.count))
+        needsDisplay = true
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         let fg = NSColor.labelColor
         let h = bounds.height
         drawVerticalLabel("CPU", in: NSRect(x: 4, y: 0, width: 7, height: h), color: fg)
 
-        let graphHeight: CGFloat = min(17, h - 4)
-        let frame = NSRect(x: 4 + 7 + 3, y: (h - graphHeight) / 2, width: graphWidth, height: graphHeight)
-        let outline = NSBezierPath(roundedRect: frame.insetBy(dx: 0.5, dy: 0.5), xRadius: 3, yRadius: 3)
-        fg.withAlphaComponent(0.07).setFill()
+        let graphHeight: CGFloat = min(19, h - 4)
+        let frame = NSRect(x: 4 + 7 + 3, y: ((h - graphHeight) / 2).rounded(), width: graphWidth, height: graphHeight)
+        let outline = NSBezierPath(roundedRect: frame.insetBy(dx: 0.5, dy: 0.5), xRadius: 3.5, yRadius: 3.5)
+        fg.withAlphaComponent(0.08).setFill()
         outline.fill()
-        fg.withAlphaComponent(0.28).setStroke()
+        fg.withAlphaComponent(0.35).setStroke()
         outline.lineWidth = 1
         outline.stroke()
 
-        let inner = frame.insetBy(dx: 1 + barGap, dy: 2)
-        let visible = samples.suffix(sampleCount)
-        // Right-align: newest sample at the right edge.
-        var x = inner.maxX - barWidth - CGFloat(visible.count - 1) * (barWidth + barGap)
-        NSGraphicsContext.current?.saveGraphicsState()
-        NSBezierPath(rect: inner).addClip()
-        for point in visible {
-            let userH = max(0, min(1, point.user)) * inner.height
-            let sysH = max(0, min(1 - point.user, point.system)) * inner.height
-            // Always show a hairline so an idle machine still reads as "alive".
-            let userRect = NSRect(x: x, y: inner.maxY - max(userH, 1), width: barWidth, height: max(userH, 1))
-            Palette.user.setFill()
-            NSBezierPath(rect: userRect).fill()
-            if sysH > 0.2 {
-                Palette.system.setFill()
-                NSBezierPath(rect: NSRect(x: x, y: userRect.minY - sysH, width: barWidth, height: sysH)).fill()
+        let inner = frame.insetBy(dx: border, dy: border)
+        let w = CGFloat(metrics.barWidth)
+        let track = fg.withAlphaComponent(0.14)
+        var x = inner.minX
+        for (g, group) in groups.enumerated() {
+            if g > 0 { x += CGFloat(metrics.groupGap - metrics.spacing) }
+            for index in group {
+                let bar = NSRect(x: x, y: inner.minY, width: w, height: inner.height)
+                track.setFill()
+                bar.fill()
+                if index < displayed.count {
+                    let load = displayed[index]
+                    let userH = (max(0, min(1, load.user)) * inner.height)
+                    let sysH = (max(0, min(1 - min(1, load.user), load.system)) * inner.height)
+                    if userH > 0.1 {
+                        Palette.user.setFill()
+                        NSRect(x: x, y: inner.maxY - userH, width: w, height: userH).fill()
+                    }
+                    if sysH > 0.1 {
+                        Palette.system.setFill()
+                        NSRect(x: x, y: inner.maxY - userH - sysH, width: w, height: sysH).fill()
+                    }
+                }
+                x += w + CGFloat(metrics.spacing)
             }
-            x += barWidth + barGap
         }
-        NSGraphicsContext.current?.restoreGraphicsState()
     }
 }
 

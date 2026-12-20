@@ -171,7 +171,9 @@ final class StatusItemController: NSObject {
     /// Push the latest samples into the menu bar drawings.
     func refresh() {
         if let v = views[.cpu] as? CPUWidgetView {
-            v.samples = Array(monitor.cpuHistory.values.suffix(v.sampleCount))
+            let groups = CoreLayout.groups(topology: monitor.topology, coreCount: monitor.cpu.cores.count)
+            if !groups.isEmpty, v.groups != groups { v.groups = groups }
+            v.cores = monitor.cpu.cores
         }
         if let v = views[.memory] as? MemoryWidgetView {
             v.sample = monitor.memory

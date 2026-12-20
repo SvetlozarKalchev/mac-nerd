@@ -11,7 +11,7 @@ func runDump(seconds: Int) async {
     _ = cpu.sample(); _ = mem.sample(); _ = net.sample()
     _ = await procs.sample()
 
-    print("chip: \(SystemInfo.chipName)  logical cores: \(SystemInfo.logicalCoreCount)  layout: \(String(describing: SystemInfo.coreLayout))")
+    print("chip: \(SystemInfo.chipName)  logical cores: \(SystemInfo.logicalCoreCount)  topology: \(CPUTopology.current().label) \(CPUTopology.current().levels.map { "\($0.name)=\($0.cpuIndices)" })")
     for i in 1...max(1, seconds) {
         try? await Task.sleep(for: .seconds(1))
         let c = cpu.sample() ?? .zero

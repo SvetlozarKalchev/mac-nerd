@@ -54,8 +54,15 @@ public final class NetworkSampler {
         store = SCDynamicStoreCreate(nil, "mac-stats" as CFString, nil, nil)
     }
 
-    public func sample() -> NetworkSample {
+    private var cachedInterfaces: [NetworkInterfaceInfo] = []
+    private var cachedPrimary: String?
+    private var lastAddressRefresh: UInt64 = 0
+
+    /// Byte counters are read on every call. Interface metadata (addresses, connected state,
+    /// primary interface, names) is only re-read when `includeInterfaces` is true or every 30 s.
+    public func sample(includeInterfaces: Bool = true) -> NetworkSample {
         let now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+        let stale = lastAddressRefresh == 0 || now - lastAddressRefresh > 30_000_000_000
         // System Configuration interface names rarely change; refresh every 30 s.
         if interfaceNames.isEmpty || now - lastInterfaceRefresh > 30_000_000_000 {
             interfaceNames = Self.systemConfigurationInterfaces()
@@ -76,6 +83,17 @@ public final class NetworkSampler {
         lastCounters = counters
         lastTime = now
 
+        if includeInterfaces || stale {
+            refreshInterfaces()
+            lastAddressRefresh = now
+        }
+        let infos = cachedInterfaces
+        let primary = cachedPrimary
+        return NetworkSample(uploadRate: up, downloadRate: down, primaryInterface: primary,
+                             interfaces: infos, totalSent: sent, totalReceived: received)
+    }
+
+    private func refreshInterfaces() {
         let addresses = Self.readAddresses()
         var infos: [NetworkInterfaceInfo] = []
         for (bsd, meta) in interfaceNames {
@@ -89,14 +107,13 @@ public final class NetworkSampler {
             if lhs.isConnected != rhs.isConnected { return lhs.isConnected }
             return lhs.bsdName.localizedStandardCompare(rhs.bsdName) == .orderedAscending
         }
-
         var primary = primaryInterfaceName()
         // VPNs (utun) may own the default route; fall back to the first connected physical interface for display.
         if let p = primary, interfaceNames[p] == nil {
             primary = infos.first { $0.isConnected }?.bsdName ?? p
         }
-        return NetworkSample(uploadRate: up, downloadRate: down, primaryInterface: primary,
-                             interfaces: infos, totalSent: sent, totalReceived: received)
+        cachedInterfaces = infos
+        cachedPrimary = primary
     }
 
     // MARK: - Helpers

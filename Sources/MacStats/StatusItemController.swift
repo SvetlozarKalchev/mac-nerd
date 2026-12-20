@@ -10,6 +10,10 @@ final class StatusItemController: NSObject {
 
     private(set) var items: [WidgetKind: NSStatusItem] = [:]
     private var views: [WidgetKind: StatusWidgetView] = [:]
+    private var lastAccessibilityValue: [WidgetKind: String] = [:]
+
+    /// Debug / measurement: how many times each widget has drawn so far.
+    var drawCounts: [WidgetKind: (draws: Int, changes: Int)] { views.mapValues { ($0.drawCount, $0.keyChangeCount) } }
 
     init(monitor: SystemMonitor, settings: AppSettings, panel: PanelController) {
         self.monitor = monitor
@@ -71,6 +75,7 @@ final class StatusItemController: NSObject {
         }
         items[kind] = item
         views[kind] = view
+        lastAccessibilityValue[kind] = nil
     }
 
     private static let debug = ProcessInfo.processInfo.environment["MACSTATS_DEBUG"] != nil
@@ -182,15 +187,18 @@ final class StatusItemController: NSObject {
             v.info = monitor.battery
         }
         if let v = views[.network] as? NetworkWidgetView {
-            v.upload = monitor.network.uploadRate
-            v.download = monitor.network.downloadRate
+            v.setRates(up: monitor.network.uploadRate, down: monitor.network.downloadRate)
         }
         for (kind, view) in views {
             if let item = items[kind], abs(item.length - view.preferredWidth) > 0.5 {
                 item.length = view.preferredWidth
             }
-            // Accessibility: expose the current values.
-            items[kind]?.button?.setAccessibilityValue(accessibilityValue(kind))
+            // Accessibility: expose the current values (only touch AppKit when the text changes).
+            let value = accessibilityValue(kind)
+            if lastAccessibilityValue[kind] != value {
+                lastAccessibilityValue[kind] = value
+                items[kind]?.button?.setAccessibilityValue(value)
+            }
         }
     }
 

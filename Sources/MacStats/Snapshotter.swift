@@ -23,7 +23,7 @@ enum Snapshotter {
                 if let v = view as? CPUWidgetView { v.groups = CoreLayout.groups(topology: monitor.topology, coreCount: monitor.cpu.cores.count); v.cores = monitor.cpu.cores }
                 if let v = view as? MemoryWidgetView { v.sample = monitor.memory }
                 if name == "battery", let v = view as? BatteryWidgetView { v.info = monitor.battery }
-                if let v = view as? NetworkWidgetView { v.upload = monitor.network.uploadRate; v.download = monitor.network.downloadRate }
+                if let v = view as? NetworkWidgetView { v.setRates(up: monitor.network.uploadRate, down: monitor.network.downloadRate) }
                 view.frame = NSRect(x: 0, y: 0, width: view.preferredWidth, height: 24)
                 for (appearanceName, bg) in [(NSAppearance.Name.darkAqua, NSColor(white: 0.12, alpha: 1)), (.aqua, NSColor(white: 0.93, alpha: 1))] {
                     view.appearance = NSAppearance(named: appearanceName)

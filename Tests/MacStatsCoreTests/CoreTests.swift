@@ -37,11 +37,10 @@ import Testing
         Safari.100,2000,1000,
         Google Chrome H.200,0,0,
         """
-        let rows = NetTopSampler.parse(output, interval: 1)
-        #expect(rows.count == 1)
-        #expect(rows.first?.pid == 100)
-        #expect(rows.first?.downloadRate == 2000)
-        #expect(rows.first?.uploadRate == 1000)
+        let counters = NetTopSampler.parseCumulative(output)
+        #expect(counters.count == 2)
+        #expect(counters[100]?.rx == 2000 && counters[100]?.tx == 1000)
+        #expect(counters[200]?.name == "Google Chrome H")
     }
 
     @Test func counterWrap() {
@@ -187,5 +186,66 @@ import Testing
         let m64 = CoreLayout.metrics(groupSizes: [64])
         #expect(m64.barWidth == 2) // floor
         #expect((m18.barWidth * 2).rounded() == m18.barWidth * 2) // whole pixels at 2x
+    }
+}
+
+@Suite struct OptimizationTests {
+    @Test func nettopCumulativeDiff() {
+        let first = """
+        ,bytes_in,bytes_out,
+        Safari.100,5000,1000,
+        Google Chrome H.200,99999,99999,
+        launchd.1,0,0,
+        """
+        let second = """
+        ,bytes_in,bytes_out,
+        Safari.100,9000,3000,
+        Google Chrome H.200,99999,99999,
+        launchd.1,0,0,
+        newproc.300,123456,0,
+        """
+        let a = NetTopSampler.parseCumulative(first)
+        let b = NetTopSampler.parseCumulative(second)
+        #expect(a.count == 3 && b.count == 4)
+        let rates = NetTopSampler.rates(from: a, to: b, seconds: 2)
+        #expect(rates.count == 1) // unchanged and brand-new processes are not reported
+        #expect(rates.first?.pid == 100)
+        #expect(rates.first?.downloadRate == 2000) // (9000-5000)/2
+        #expect(rates.first?.uploadRate == 1000)
+        // pid reuse (name changed / counter went down) is ignored
+        let reused = NetTopSampler.parseCumulative(",bytes_in,bytes_out,\nOther.100,10,10,\n")
+        #expect(NetTopSampler.rates(from: b, to: reused, seconds: 1).isEmpty)
+    }
+
+    @Test func renderKeysChangeOnlyWithVisibleChange() {
+        // CPU: sub-pixel changes keep the key, a visible change alters it.
+        let base = [CoreLoad(user: 0.30, system: 0.10, idle: 0.6)]
+        let k1 = RenderKeys.cpu(cores: base, innerHeight: 15, scale: 2)
+        let k2 = RenderKeys.cpu(cores: [CoreLoad(user: 0.301, system: 0.1004, idle: 0.6)], innerHeight: 15, scale: 2)
+        let k3 = RenderKeys.cpu(cores: [CoreLoad(user: 0.40, system: 0.10, idle: 0.5)], innerHeight: 15, scale: 2)
+        #expect(k1 == k2)
+        #expect(k1 != k3)
+
+        // Network: same formatted text -> same key.
+        let n1 = RenderKeys.network(up: 10_100, down: 18_200, activityThreshold: 2000)
+        let n2 = RenderKeys.network(up: 10_300, down: 18_400, activityThreshold: 2000)
+        let n3 = RenderKeys.network(up: 12_000, down: 18_400, activityThreshold: 2000)
+        #expect(n1 == n2)
+        #expect(n1 != n3)
+
+        // Memory: a few KB more used doesn't change "25,73 GB" or the bar.
+        var m = MemorySample(total: 48 << 30, wired: 6 << 30, compressed: 1 << 30, active: 18 << 30, inactive: 10 << 30, free: 12 << 30)
+        let m1 = RenderKeys.memory(m, barHeight: 14, scale: 2)
+        m.active += 4096
+        #expect(RenderKeys.memory(m, barHeight: 14, scale: 2) == m1)
+        m.pressure = 0.6
+        #expect(RenderKeys.memory(m, barHeight: 14, scale: 2) != m1)
+    }
+
+    @Test func tickAlignment() {
+        #expect(abs(TickSchedule.delayToNextBoundary(interval: 1, now: 100.25) - 0.75) < 1e-9)
+        // Too close to the boundary -> skip to the one after.
+        #expect(abs(TickSchedule.delayToNextBoundary(interval: 1, now: 100.9) - 1.1) < 1e-9)
+        #expect(abs(TickSchedule.delayToNextBoundary(interval: 2, now: 101) - 1) < 1e-9)
     }
 }

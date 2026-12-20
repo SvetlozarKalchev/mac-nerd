@@ -30,6 +30,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         drag.install()
         optionDrag = drag
 
+        if ProcessInfo.processInfo.environment["MACSTATS_DEBUG"] != nil {
+            // Debug: log how often each widget actually redraws.
+            Task { @MainActor [weak self] in
+                while true {
+                    try? await Task.sleep(for: .seconds(Double(ProcessInfo.processInfo.environment["MACSTATS_DEBUG"] ?? "") ?? 60))
+                    guard let self else { return }
+                    let counts = self.statusItems.drawCounts.map { "\($0.key.rawValue)=\($0.value.draws)/\($0.value.changes)" }.sorted().joined(separator: " ")
+                    print("draws (cumulative): \(counts)"); fflush(stdout)
+                }
+            }
+        }
+
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "--drag-selftest") {
             DragSelfTest.run(modifier: args.count > i + 1 ? args[i + 1] : "option",
@@ -47,7 +59,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 print("open-panel: item=\(itemFrame.map { "\($0)" } ?? "nil") panel=\(panelFrame.map { "\($0)" } ?? "not visible")"); fflush(stdout)
             }
         }
-        if let i = args.firstIndex(of: "--snapshot"), args.count > i + 1 {
+        if args.contains("--panel-memtest") {
+            // Debug: open/close every panel offscreen (never key, never visible) and log memory.
+            panel.offscreenTestMode = true
+            Task { @MainActor [weak self] in
+                func footprint() -> String {
+                    var info = rusage_info_v4()
+                    _ = withUnsafeMutablePointer(to: &info) { p in
+                        p.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(getpid(), RUSAGE_INFO_V4, $0) }
+                    }
+                    return String(format: "%.1f MB", Double(info.ri_phys_footprint) / 1_048_576)
+                }
+                try? await Task.sleep(for: .seconds(3))
+                print("memtest: idle footprint \(footprint())")
+                for round in 1...3 {
+                    for kind in WidgetKind.allCases {
+                        guard let self, self.statusItems.items[kind] != nil else { continue }
+                        self.statusItems.click(kind)
+                        try? await Task.sleep(for: .seconds(2.5))
+                        let open = footprint()
+                        self.panel.close()
+                        try? await Task.sleep(for: .seconds(1.5))
+                        print("memtest: round \(round) \(kind.rawValue): open \(open) -> closed \(footprint())")
+                    }
+                }
+                fflush(stdout)
+                NSApp.terminate(nil)
+            }
+        }
+                if let i = args.firstIndex(of: "--snapshot"), args.count > i + 1 {
             Snapshotter.run(into: URL(fileURLWithPath: args[i + 1]), monitor: monitor, settings: settings, actions: actions)
             return
         }

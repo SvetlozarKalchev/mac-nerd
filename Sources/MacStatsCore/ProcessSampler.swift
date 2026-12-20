@@ -40,6 +40,11 @@ public actor ProcessSampler {
     private var previous: [pid_t: Previous] = [:]
     private var paths: [pid_t: PathInfo] = [:]
     private var lastSampleTime: UInt64 = 0
+    /// `/bin/ps` results for processes we can't read directly, refreshed at most every `psInterval`.
+    private var psCache: [pid_t: (cpu: Double, rss: UInt64)] = [:]
+    private var psCacheTime: UInt64 = 0
+    /// Seconds between `/bin/ps` runs (its %CPU is a decaying average anyway).
+    public static let psInterval: Double = 6
     private let timebase: (numer: UInt64, denom: UInt64)
 
     public init() {
@@ -52,6 +57,7 @@ public actor ProcessSampler {
     public func reset() {
         previous.removeAll()
         lastSampleTime = 0
+        psCacheTime = 0
     }
 
     public func sample(limit: Int = 10, groupByApp: Bool = true) -> ProcessSnapshot {
@@ -114,7 +120,11 @@ public actor ProcessSampler {
         // proc_pid_rusage is refused for processes of other users (WindowServer, root daemons…).
         // For those, fall back to the setuid `/bin/ps` (decaying %CPU average and RSS).
         if !failed.isEmpty, wall > 0 {
-            let psStats = Self.psStats()
+            if psCacheTime == 0 || Double(now - psCacheTime) / 1e9 >= Self.psInterval {
+                psCache = Self.psStats()
+                psCacheTime = now
+            }
+            let psStats = psCache
             for pid in failed {
                 guard let stat = psStats[pid] else { continue }
                 let start = UInt64(0)

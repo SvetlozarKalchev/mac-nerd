@@ -90,8 +90,8 @@ slot jump briefly (up to about a second) before the widget appears in its new pl
 | Interface byte counters | `sysctl(NET_RT_IFLIST2)` (`if_data64`) |
 | Interfaces, IPs, primary | `getifaddrs`, SystemConfiguration (`SCNetworkInterfaceCopyAll`, `State:/Network/Global/IPv4`) |
 | Per-process CPU / memory | `proc_listallpids` + `proc_pid_rusage` (CPU % from time deltas, memory = physical footprint) |
-| Other users' processes (WindowServer, root daemons) | `/bin/ps` fallback (decaying %CPU, RSS) because `proc_pid_rusage` is refused for them |
-| Per-process network | `/usr/bin/nettop -P -L 2 -d` (only while the network panel is open) |
+| Other users' processes (WindowServer, root daemons) | `/bin/ps` fallback (decaying %CPU, RSS) because `proc_pid_rusage` is refused for them; run at most every 6 s, cached in between |
+| Per-process network | one cumulative `/usr/bin/nettop -P -L 1` snapshot every 2 s (≈10 ms each), rates computed from the difference to the previous snapshot; only while the network panel is open. (nettop's own delta mode `-L 2 -s 1 -d` costs ≈1.3 s CPU per call.) |
 | Icons | `NSWorkspace.icon(forFile:)` for the app bundle |
 | Battery state, %, times | IOKit power sources (`IOPSCopyPowerSourcesInfo` / `IOPSGetPowerSourceDescription`), updated instantly via `IOPSNotificationCreateRunLoopSource` (plus a 30 s safety poll) |
 | Cycles, capacities, temperature, voltage/current | `AppleSmartBattery` IORegistry entry (read only while the battery panel is open) |
@@ -124,8 +124,17 @@ key exists, because on Apple silicon it can read "Check Battery" for a healthy b
 Temperature is the registry `Temperature` (hundredths of °C). macOS's own battery icon is left
 alone; hide it in System Settings › Control Center if you prefer mac-stats' widget.
 
-Overhead: menu bar values are sampled once per interval from cheap counters. Process lists,
-`ps` and `nettop` run only while a panel that shows them is open.
+Overhead (measured on an M5 Pro, 1 s interval, ~1.3 % of one core idle):
+- Ticks are aligned to wall-clock multiples of the interval with 10 % timer tolerance.
+- Each widget redraws only when what it shows changes (formatted text, bar heights in whole
+  device pixels, colour/state); accessibility values are updated only on change. Note that on
+  macOS 26 every redraw is rendered several times by the system for the menu bar replicas
+  (one per display), so the update interval is the main lever for idle cost (2 s ≈ half).
+- Static vertical labels are pre-rendered bitmaps; text sizes are cached.
+- Per tick only the interface byte counters are read; addresses / interface list are refreshed
+  while the network panel is open, otherwise every 30 s.
+- Process lists, `ps` and `nettop` run only while a panel that shows them is open, and the panel
+  window and its SwiftUI view tree are released when it closes (≈90 MB of chart graphics memory).
 
 ## Privacy
 

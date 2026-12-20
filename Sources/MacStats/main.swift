@@ -47,7 +47,10 @@ func runDump(seconds: Int) async {
     } else {
         print("battery: none")
     }
-    let traffic = await NetTopSampler.sample()
+    let netTop = NetTopMonitor()
+    _ = await netTop.sample()
+    try? await Task.sleep(for: .seconds(1))
+    let traffic = await netTop.sample() ?? []
     print("top network processes (nettop):")
     for t in traffic.prefix(5) { print("  up \(Fmt.rate(t.uploadRate))  down \(Fmt.rate(t.downloadRate))  \(t.name) [\(t.pid)]") }
 }

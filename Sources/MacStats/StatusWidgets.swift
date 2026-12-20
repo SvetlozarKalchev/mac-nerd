@@ -30,31 +30,108 @@ class StatusWidgetView: NSView {
     /// Width the status item needs for this view.
     var preferredWidth: CGFloat { 40 }
 
-    /// Draws a tiny vertical label ("C / P / U") centred in `rect`.
-    func drawVerticalLabel(_ text: String, in rect: NSRect, color: NSColor) {
-        let attrs: [NSAttributedString.Key: Any] = [.font: Self.labelFont, .foregroundColor: color]
-        let chars = Array(text)
-        let step: CGFloat = 6.6
-        let total = step * CGFloat(chars.count)
-        var y = rect.midY - total / 2
-        for ch in chars {
-            let s = NSAttributedString(string: String(ch), attributes: attrs)
-            let size = s.size()
-            s.draw(at: NSPoint(x: rect.midX - size.width / 2, y: y + (step - size.height) / 2))
-            y += step
-        }
+    // MARK: Redraw only on visible change
+
+    private var renderKey: AnyHashable?
+    /// Number of times this view has drawn (debug / measurement).
+    private(set) var drawCount = 0
+    /// Number of times the displayed content changed (debug / measurement).
+    private(set) var keyChangeCount = 0
+
+    /// Device pixels per point for the screen the item is on.
+    var pixelScale: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
+
+    /// Marks the view for redrawing only if `key` (what the view would show) changed.
+    /// Returns true if a redraw was scheduled.
+    @discardableResult
+    func setRenderKey(_ key: AnyHashable) -> Bool {
+        guard key != renderKey else { return false }
+        renderKey = key
+        keyChangeCount += 1
+        needsDisplay = true
+        return true
     }
 
-    func drawText(_ text: String, rightAlignedTo x: CGFloat?, leftAt left: CGFloat, centerY: CGFloat, color: NSColor) {
-        let attrs: [NSAttributedString.Key: Any] = [.font: Self.valueFont, .foregroundColor: color]
-        let s = NSAttributedString(string: text, attributes: attrs)
-        let size = s.size()
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        renderKey = nil
+        needsDisplay = true
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    func noteDraw() { drawCount += 1 }
+
+    // MARK: Cached text
+
+    private static var labelImages: [String: NSImage] = [:]
+    private static var textSizes: [String: NSSize] = [:]
+
+    /// Draws a tiny vertical label ("C / P / U") centred in `rect`, from a bitmap rendered once
+    /// per text / appearance / scale.
+    func drawVerticalLabel(_ text: String, in rect: NSRect, color: NSColor) {
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        let scale = pixelScale
+        let key = "\(text)|\(dark)|\(scale)"
+        let image: NSImage
+        if let cached = Self.labelImages[key] {
+            image = cached
+        } else {
+            image = Self.renderVerticalLabel(text, color: color, scale: scale)
+            Self.labelImages[key] = image
+        }
+        let size = image.size
+        image.draw(in: NSRect(x: (rect.midX - size.width / 2).rounded(), y: (rect.midY - size.height / 2).rounded(),
+                              width: size.width, height: size.height),
+                   from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+    }
+
+    private static func renderVerticalLabel(_ text: String, color: NSColor, scale: CGFloat) -> NSImage {
+        let attrs: [NSAttributedString.Key: Any] = [.font: labelFont, .foregroundColor: color]
+        let chars = Array(text)
+        let step: CGFloat = 6.6
+        let size = NSSize(width: 8, height: (step * CGFloat(chars.count)).rounded(.up))
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale),
+                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return NSImage(size: size) }
+        rep.size = size
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        // Bitmap context is not flipped: first character at the top.
+        for (i, ch) in chars.enumerated() {
+            let s = NSAttributedString(string: String(ch), attributes: attrs)
+            let glyph = s.size()
+            let y = size.height - CGFloat(i + 1) * step + (step - glyph.height) / 2
+            s.draw(at: NSPoint(x: (size.width - glyph.width) / 2, y: y))
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        let image = NSImage(size: size)
+        image.addRepresentation(rep)
+        return image
+    }
+
+    /// Size of `text` in `font`, measured once.
+    static func measure(_ text: String, font: NSFont) -> NSSize {
+        let key = "\(font.fontName)|\(font.pointSize)|\(text)"
+        if let size = textSizes[key] { return size }
+        if textSizes.count > 512 { textSizes.removeAll() }
+        let size = NSAttributedString(string: text, attributes: [.font: font]).size()
+        textSizes[key] = size
+        return size
+    }
+
+    func drawText(_ text: String, rightAlignedTo x: CGFloat?, leftAt left: CGFloat, centerY: CGFloat, color: NSColor, font: NSFont = StatusWidgetView.valueFont) {
+        let size = Self.measure(text, font: font)
         let originX = x.map { $0 - size.width } ?? left
-        s.draw(at: NSPoint(x: originX, y: centerY - size.height / 2))
+        NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color])
+            .draw(at: NSPoint(x: originX, y: centerY - size.height / 2))
     }
 
     static func textWidth(_ text: String) -> CGFloat {
-        ceil(NSAttributedString(string: text, attributes: [.font: valueFont]).size().width)
+        ceil(measure(text, font: valueFont).width)
     }
 }
 
@@ -76,7 +153,7 @@ final class CPUWidgetView: StatusWidgetView {
                 }
             }
             if groups.isEmpty || groups.reduce(0, { $0 + $1.count }) != cores.count { groups = [Array(0..<cores.count)] }
-            needsDisplay = true
+            setRenderKey(RenderKeys.cpu(cores: displayed, innerHeight: Double(innerHeight), scale: Double(pixelScale)))
         }
     }
     private var displayed: [CoreLoad] = []
@@ -91,12 +168,15 @@ final class CPUWidgetView: StatusWidgetView {
         needsDisplay = true
     }
 
+    private var graphHeight: CGFloat { min(19, max(8, bounds.height - 4)) }
+    private var innerHeight: CGFloat { graphHeight - border * 2 }
+
     override func draw(_ dirtyRect: NSRect) {
+        noteDraw()
         let fg = NSColor.labelColor
         let h = bounds.height
         drawVerticalLabel("CPU", in: NSRect(x: 4, y: 0, width: 7, height: h), color: fg)
 
-        let graphHeight: CGFloat = min(19, h - 4)
         let frame = NSRect(x: 4 + 7 + 3, y: ((h - graphHeight) / 2).rounded(), width: graphWidth, height: graphHeight)
         let outline = NSBezierPath(roundedRect: frame.insetBy(dx: 0.5, dy: 0.5), xRadius: 3.5, yRadius: 3.5)
         fg.withAlphaComponent(0.08).setFill()
@@ -117,8 +197,10 @@ final class CPUWidgetView: StatusWidgetView {
                 bar.fill()
                 if index < displayed.count {
                     let load = displayed[index]
-                    let userH = (max(0, min(1, load.user)) * inner.height)
-                    let sysH = (max(0, min(1 - min(1, load.user), load.system)) * inner.height)
+                    let scale = pixelScale
+                    let userH = CGFloat(RenderKeys.pixels(load.user, height: Double(inner.height), scale: Double(scale))) / scale
+                    let sysH = CGFloat(RenderKeys.pixels(min(1 - min(1, max(0, load.user)), max(0, load.system)),
+                                                         height: Double(inner.height), scale: Double(scale))) / scale
                     if userH > 0.1 {
                         Palette.user.setFill()
                         NSRect(x: x, y: inner.maxY - userH, width: w, height: userH).fill()
@@ -137,11 +219,15 @@ final class CPUWidgetView: StatusWidgetView {
 // MARK: - Memory
 
 final class MemoryWidgetView: StatusWidgetView {
-    var sample: MemorySample = .zero { didSet { needsDisplay = true } }
+    var sample: MemorySample = .zero {
+        didSet { setRenderKey(RenderKeys.memory(sample, barHeight: Double(fillAreaHeight), scale: Double(pixelScale))) }
+    }
+    private var fillAreaHeight: CGFloat { min(17, max(8, bounds.height - 4)) - 3 }
     private let textWidth = StatusWidgetView.textWidth("F: 888,88 GB")
     override var preferredWidth: CGFloat { 4 + 7 + 3 + 6 + 5 + textWidth + 4 }
 
     override func draw(_ dirtyRect: NSRect) {
+        noteDraw()
         let fg = NSColor.labelColor
         let h = bounds.height
         drawVerticalLabel("MEM", in: NSRect(x: 4, y: 0, width: 7, height: h), color: fg)
@@ -156,7 +242,7 @@ final class MemoryWidgetView: StatusWidgetView {
         track.lineWidth = 1
         track.stroke()
         let inner = bar.insetBy(dx: 1.5, dy: 1.5)
-        let fillH = max(1, inner.height * sample.usedFraction)
+        let fillH = max(1, CGFloat(RenderKeys.pixels(sample.usedFraction, height: Double(inner.height), scale: Double(pixelScale))) / pixelScale)
         Palette.pressure(sample.pressure).setFill()
         NSBezierPath(roundedRect: NSRect(x: inner.minX, y: inner.maxY - fillH, width: inner.width, height: fillH),
                      xRadius: 0.75, yRadius: 0.75).fill()
@@ -177,8 +263,15 @@ final class MemoryWidgetView: StatusWidgetView {
 // MARK: - Network
 
 final class NetworkWidgetView: StatusWidgetView {
-    var upload: Double = 0 { didSet { if oldValue != upload { needsDisplay = true } } }
-    var download: Double = 0 { didSet { if oldValue != download { needsDisplay = true } } }
+    private(set) var upload: Double = 0
+    private(set) var download: Double = 0
+
+    /// Sets both rates at once so a tick causes at most one redraw.
+    func setRates(up: Double, down: Double) {
+        upload = up
+        download = down
+        setRenderKey(RenderKeys.network(up: up, down: down, activityThreshold: activityThreshold))
+    }
     private let textWidth = StatusWidgetView.textWidth("888 KB/s")
     override var preferredWidth: CGFloat { 4 + 7 + 6 + textWidth + 4 }
 
@@ -186,6 +279,7 @@ final class NetworkWidgetView: StatusWidgetView {
     private let activityThreshold: Double = 2_000
 
     override func draw(_ dirtyRect: NSRect) {
+        noteDraw()
         let fg = NSColor.labelColor
         let h = bounds.height
         let lineH: CGFloat = 10
@@ -224,14 +318,15 @@ final class NetworkWidgetView: StatusWidgetView {
 // MARK: - Battery
 
 final class BatteryWidgetView: StatusWidgetView {
-    var info: BatteryInfo? { didSet { if oldValue != info { needsDisplay = true } } }
+    var info: BatteryInfo? { didSet { setRenderKey(AnyHashable(RenderKeys.battery(info))) } }
 
     private static let percentFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
-    private let textWidth = ceil(NSAttributedString(string: "100%", attributes: [.font: BatteryWidgetView.percentFont]).size().width)
+    private let textWidth = ceil(StatusWidgetView.measure("100%", font: BatteryWidgetView.percentFont).width)
     private let bodySize = NSSize(width: 23, height: 11)
     override var preferredWidth: CGFloat { 4 + bodySize.width + 2 + 4 + textWidth + 4 }
 
     override func draw(_ dirtyRect: NSRect) {
+        noteDraw()
         let fg = NSColor.labelColor
         let h = bounds.height
         let percent = info?.percent ?? 0
@@ -257,10 +352,8 @@ final class BatteryWidgetView: StatusWidgetView {
             drawBolt(in: body, background: fillWidth > inner.width * 0.55)
         }
 
-        let attrs: [NSAttributedString.Key: Any] = [.font: Self.percentFont, .foregroundColor: fg]
-        let text = NSAttributedString(string: info.map { "\($0.percent)%" } ?? "–", attributes: attrs)
-        let size = text.size()
-        text.draw(at: NSPoint(x: bounds.width - 4 - size.width, y: (h - size.height) / 2))
+        drawText(info.map { "\($0.percent)%" } ?? "–", rightAlignedTo: bounds.width - 4, leftAt: 0, centerY: h / 2,
+                 color: fg, font: Self.percentFont)
     }
 
     private func fillColor(_ fg: NSColor) -> NSColor {

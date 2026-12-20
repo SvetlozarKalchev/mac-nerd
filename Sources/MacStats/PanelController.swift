@@ -61,6 +61,11 @@ final class PanelController: NSObject {
             hosting = view
         }
         layout(animated: false)
+        if offscreenTestMode {
+            panel.setFrameOrigin(NSPoint(x: -30_000, y: -30_000))
+            panel.orderFrontRegardless()
+            return
+        }
         panel.alphaValue = 0
         panel.makeKeyAndOrderFront(nil)
         NSAnimationContext.runAnimationGroup { ctx in
@@ -82,11 +87,23 @@ final class PanelController: NSObject {
         panel.orderOut(nil)
         currentKind = nil
         onVisibilityChange?(nil)
+        // Free the window, its layer backing stores and the SwiftUI view tree (≈110 MB of
+        // graphics memory while kept around). Re-creating them on the next open takes a few ms.
+        // (MACSTATS_KEEP_PANEL=1 keeps the old behaviour, for before/after measurements.)
+        guard ProcessInfo.processInfo.environment["MACSTATS_KEEP_PANEL"] == nil else { return }
+        hosting?.removeFromSuperview()
+        hosting = nil
+        panel.contentView = nil
+        self.panel = nil
     }
+
+    /// Test hook (`--panel-memtest`): shows the panel far outside every screen without making it
+    /// key or activating the app, so memory can be measured without touching the user's screen.
+    var offscreenTestMode = false
 
     /// Re-fit the panel to its SwiftUI content (called on every sample tick).
     func refreshLayout() {
-        guard isVisible else { return }
+        guard isVisible, !offscreenTestMode else { return }
         layout(animated: false)
     }
 

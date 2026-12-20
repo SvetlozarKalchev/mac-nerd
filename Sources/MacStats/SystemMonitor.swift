@@ -70,6 +70,7 @@ final class SystemMonitor {
     @ObservationIgnored private let memorySampler = MemorySampler()
     @ObservationIgnored private let networkSampler = NetworkSampler()
     @ObservationIgnored private let processSampler = ProcessSampler()
+    @ObservationIgnored private let netTop = NetTopMonitor()
     @ObservationIgnored private var tickTask: Task<Void, Never>?
     @ObservationIgnored private var processTask: Task<Void, Never>?
     @ObservationIgnored private var trafficTask: Task<Void, Never>?
@@ -100,7 +101,10 @@ final class SystemMonitor {
         tickTask = Task { [weak self] in
             while !Task.isCancelled {
                 let interval = self?.settings.updateInterval ?? 1
-                try? await Task.sleep(for: .seconds(interval))
+                // Align ticks to wall-clock multiples of the interval and allow 10 % timer
+                // tolerance so the system can coalesce our wakeups with others.
+                let delay = TickSchedule.delayToNextBoundary(interval: interval, now: Date().timeIntervalSince1970)
+                try? await Task.sleep(for: .seconds(delay), tolerance: .seconds(interval * 0.1), clock: .continuous)
                 guard let self else { return }
                 self.tick()
             }
@@ -125,7 +129,9 @@ final class SystemMonitor {
             memory = m
             memoryHistory.append(m.pressure)
         }
-        let n = networkSampler.sample()
+        // Byte counters every tick; interface addresses / list only while the network panel is
+        // open (otherwise refreshed every 30 s inside the sampler).
+        let n = networkSampler.sample(includeInterfaces: visiblePanel == .network)
         network = n
         netHistory.append(NetPoint(up: n.uploadRate, down: n.downloadRate))
         uptime = SystemInfo.uptime()
@@ -189,7 +195,7 @@ final class SystemMonitor {
                 if !snapshot.byCPU.isEmpty || !first || self.processes.byCPU.isEmpty {
                     self.processes = snapshot
                 }
-                try? await Task.sleep(for: .seconds(first ? 0.5 : 2))
+                try? await Task.sleep(for: .seconds(first ? 0.5 : 2), tolerance: .milliseconds(200))
                 first = false
             }
         }
@@ -198,9 +204,18 @@ final class SystemMonitor {
     private func startTrafficSampling() {
         let sampler = processSampler
         trafficLoading = traffic.isEmpty
+        let netTop = netTop
         trafficTask = Task { [weak self] in
+            // One cheap cumulative nettop snapshot per pass; rates come from the difference to
+            // the previous snapshot. The first pass only sets the baseline.
+            await netTop.reset()
+            _ = await netTop.sample()
+            try? await Task.sleep(for: .seconds(1), tolerance: .milliseconds(100))
             while !Task.isCancelled {
-                let rows = await NetTopSampler.sample(interval: 1)
+                guard let rows = await netTop.sample() else {
+                    try? await Task.sleep(for: .seconds(2), tolerance: .milliseconds(200))
+                    continue
+                }
                 var result: [TrafficRow] = []
                 for row in rows.prefix(6) {
                     let info = await sampler.describe(pid: row.pid)
@@ -209,9 +224,9 @@ final class SystemMonitor {
                                              up: row.uploadRate, down: row.downloadRate))
                 }
                 guard let self, !Task.isCancelled else { return }
-                self.traffic = result
+                if self.traffic != result { self.traffic = result }
                 self.trafficLoading = false
-                try? await Task.sleep(for: .seconds(1))
+                try? await Task.sleep(for: .seconds(2), tolerance: .milliseconds(200))
             }
         }
     }

@@ -18,6 +18,8 @@ public struct ProcessEntry: Sendable, Identifiable, Equatable {
     public var processCount: Int
     /// Approximate power in watts from `ri_energy_nj` deltas (0 when unavailable, e.g. other users' processes).
     public var power: Double = 0
+    /// Percent of the time the GPU worked for this process (0 unless GPU use was sampled).
+    public var gpu: Double = 0
     /// The individual processes of a group (same sample, unsorted); empty for single-process rows.
     /// Only filled for the entries in a snapshot's lists.
     public var members: [ProcessMember] = []
@@ -30,21 +32,23 @@ public struct ProcessMember: Sendable, Identifiable, Equatable {
     public var name: String
     public var cpu: Double
     public var memory: UInt64
+    public var gpu: Double
     public var id: pid_t { pid }
-    public init(pid: pid_t, name: String, cpu: Double, memory: UInt64) {
-        self.pid = pid; self.name = name; self.cpu = cpu; self.memory = memory
+    public init(pid: pid_t, name: String, cpu: Double, memory: UInt64, gpu: Double = 0) {
+        self.pid = pid; self.name = name; self.cpu = cpu; self.memory = memory; self.gpu = gpu
     }
 }
 
 /// What an expanded group row shows: its biggest members and a summary of the rest.
 public struct ProcessMemberList: Sendable, Equatable {
-    public enum Order: Sendable { case memory, cpu }
+    public enum Order: Sendable { case memory, cpu, gpu }
 
     public var shown: [ProcessMember]
     /// Members not shown ("+N more").
     public var hiddenCount: Int
     public var hiddenMemory: UInt64
     public var hiddenCPU: Double
+    public var hiddenGPU: Double
 
     /// Default number of members shown under an expanded group.
     public static let defaultLimit = 10
@@ -60,6 +64,9 @@ public struct ProcessMemberList: Sendable, Equatable {
             case .cpu:
                 if a.cpu != b.cpu { return a.cpu > b.cpu }
                 if a.memory != b.memory { return a.memory > b.memory }
+            case .gpu:
+                if a.gpu != b.gpu { return a.gpu > b.gpu }
+                if a.cpu != b.cpu { return a.cpu > b.cpu }
             }
             return a.pid < b.pid
         }
@@ -69,6 +76,7 @@ public struct ProcessMemberList: Sendable, Equatable {
         hiddenCount = rest.count
         hiddenMemory = rest.reduce(0) { $0 + $1.memory }
         hiddenCPU = rest.reduce(0) { $0 + $1.cpu }
+        hiddenGPU = rest.reduce(0) { $0 + $1.gpu }
     }
 }
 
@@ -77,10 +85,16 @@ public struct ProcessSnapshot: Sendable, Equatable {
     public var byMemory: [ProcessEntry]
     /// Sorted by approximate power, only entries using a noticeable amount (see `significantPower`).
     public var byEnergy: [ProcessEntry] = []
+    /// Sorted by GPU use, only entries that used the GPU; nil if it was not sampled (yet).
+    public var byGPU: [ProcessEntry]?
+    /// False if the GPU driver doesn't report per-process use.
+    public var gpuSupported = true
     public var processCount: Int
     public static let empty = ProcessSnapshot(byCPU: [], byMemory: [], processCount: 0)
     /// Threshold for "Apps using significant energy" (watts).
     public static let significantPower = 0.1
+    /// Below this a process would show as "0.0%" (percent).
+    static let visibleGPU = 0.05
 }
 
 /// Samples per-process CPU time and memory footprint via `proc_listallpids` + `proc_pid_rusage`.
@@ -104,6 +118,8 @@ public actor ProcessSampler {
     private var topRefreshRunning = false
     public static let topInterval: Double = 60
     private var displayNames: [String: String] = [:]
+    /// Created when GPU use is first asked for.
+    private lazy var gpuReader = GPUProcessReader()
     private let timebase: (numer: UInt64, denom: UInt64)
 
     public init() {
@@ -115,6 +131,7 @@ public actor ProcessSampler {
     /// Forget previous CPU times (call when the panel opens after a pause so the first delta is sane).
     public func reset() {
         previous.removeAll()
+        gpuReader.reset()
         lastSampleTime = 0
         psCacheTime = 0
     }
@@ -122,7 +139,11 @@ public actor ProcessSampler {
     /// - Parameter foreignFootprints: also get the real physical footprint of other users'
     ///   processes (WindowServer, root daemons) via `top` every `topInterval` seconds; otherwise
     ///   their memory is the resident size from `ps`.
-    public func sample(limit: Int = 10, groupByApp: Bool = true, foreignFootprints: Bool = false) -> ProcessSnapshot {
+    /// - Parameter gpu: also sample per-process GPU use.
+    public func sample(limit: Int = 10, groupByApp: Bool = true, foreignFootprints: Bool = false, gpu: Bool = false) -> ProcessSnapshot {
+        let gpuResult = gpu ? gpuReader.sample() : .baseline
+        var gpuUsage: [pid_t: Double] = [:]
+        if case .usage(let usage) = gpuResult { gpuUsage = usage }
         let pids = Self.allPIDs()
         let now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
         let wall = lastSampleTime > 0 ? Double(now - lastSampleTime) : 0
@@ -180,7 +201,7 @@ public actor ProcessSampler {
                                      name: grouped.map { displayName(bundle: $0) } ?? pathInfo.name,
                                      pid: pid, cpu: cpu, memory: info.ri_phys_footprint,
                                      bundlePath: grouped ?? pathInfo.iconBundle ?? pathInfo.bundle,
-                                     executablePath: pathInfo.path, processCount: 1, power: power))
+                                     executablePath: pathInfo.path, processCount: 1, power: power, gpu: gpuUsage[pid] ?? 0))
             rowNames.append(pathInfo.name)
         }
         // proc_pid_rusage is refused for processes of other users (WindowServer, root daemons…).
@@ -202,7 +223,8 @@ public actor ProcessSampler {
             }
             let psStats = psCache
             for pid in failed {
-                guard let stat = psStats[pid] ?? topFootprints[pid].map({ (cpu: 0.0, rss: $0) }) else { continue }
+                guard let stat = psStats[pid] ?? topFootprints[pid].map({ (cpu: 0.0, rss: $0) })
+                    ?? (gpuUsage[pid] != nil ? (cpu: 0, rss: 0) : nil) else { continue }
                 let start = UInt64(0)
                 let pathInfo = paths[pid] ?? Self.resolvePath(pid: pid, start: start)
                 nextPaths[pid] = pathInfo
@@ -211,7 +233,7 @@ public actor ProcessSampler {
                                          name: grouped.map { displayName(bundle: $0) } ?? pathInfo.name,
                                          pid: pid, cpu: stat.cpu, memory: topFootprints[pid] ?? stat.rss,
                                          bundlePath: grouped ?? pathInfo.iconBundle ?? pathInfo.bundle,
-                                         executablePath: pathInfo.path, processCount: 1))
+                                         executablePath: pathInfo.path, processCount: 1, gpu: gpuUsage[pid] ?? 0))
                 rowNames.append(pathInfo.name)
             }
         }
@@ -241,8 +263,12 @@ public actor ProcessSampler {
         let byMemory = Array(all.sorted { $0.memory > $1.memory }.prefix(limit))
         let byEnergy = wall > 0 ? Array(all.filter { $0.power >= ProcessSnapshot.significantPower }
             .sorted { $0.power > $1.power }.prefix(limit)) : []
+        var byGPU: [ProcessEntry]?
+        if case .usage = gpuResult {
+            byGPU = Array(all.filter { $0.gpu >= ProcessSnapshot.visibleGPU }.sorted { $0.gpu > $1.gpu }.prefix(limit))
+        }
         // Member lists only for the groups that are actually shown (same sample, no extra calls).
-        let shownGroups = Set((byCPU + byMemory).lazy.filter { $0.processCount > 1 }.map(\.id))
+        let shownGroups = Set((byCPU + byMemory + (byGPU ?? [])).lazy.filter { $0.processCount > 1 }.map(\.id))
         let members = shownGroups.isEmpty ? [:] : Self.members(of: shownGroups, rows: rows, names: rowNames)
         func attach(_ list: [ProcessEntry]) -> [ProcessEntry] {
             list.map { entry in
@@ -251,10 +277,11 @@ public actor ProcessSampler {
                 return entry
             }
         }
-        return ProcessSnapshot(byCPU: attach(byCPU), byMemory: attach(byMemory), byEnergy: byEnergy, processCount: rows.count)
+        return ProcessSnapshot(byCPU: attach(byCPU), byMemory: attach(byMemory), byEnergy: byEnergy,
+                               byGPU: byGPU.map(attach), gpuSupported: gpuResult != .unsupported, processCount: rows.count)
     }
 
-    /// Merges rows with the same `id` (app) into one entry: CPU, power and memory are summed,
+    /// Merges rows with the same `id` (app) into one entry: CPU, GPU, power and memory are summed,
     /// the lowest pid (usually the app itself) provides pid / executable path.
     static func merge(_ rows: [ProcessEntry]) -> [ProcessEntry] {
         var merged: [String: ProcessEntry] = [:]
@@ -263,6 +290,7 @@ public actor ProcessSampler {
             if var existing = merged[row.id] {
                 existing.cpu += row.cpu
                 existing.power += row.power
+                existing.gpu += row.gpu
                 existing.memory += row.memory
                 existing.processCount += 1
                 if row.pid < existing.pid { existing.pid = row.pid; existing.executablePath = row.executablePath }
@@ -279,7 +307,7 @@ public actor ProcessSampler {
         var result: [String: [ProcessMember]] = [:]
         for (i, row) in rows.enumerated() where groups.contains(row.id) {
             let name = i < names.count ? names[i] : row.name
-            result[row.id, default: []].append(ProcessMember(pid: row.pid, name: name, cpu: row.cpu, memory: row.memory))
+            result[row.id, default: []].append(ProcessMember(pid: row.pid, name: name, cpu: row.cpu, memory: row.memory, gpu: row.gpu))
         }
         return result
     }

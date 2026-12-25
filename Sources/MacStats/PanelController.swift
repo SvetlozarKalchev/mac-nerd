@@ -14,6 +14,7 @@ final class StatsPanel: NSPanel {
 final class PanelController: NSObject {
     private let monitor: SystemMonitor
     private let settings: AppSettings
+    private let calendar: CalendarModel
     private let actions: PanelActions
 
     private var panel: StatsPanel?
@@ -25,9 +26,10 @@ final class PanelController: NSObject {
 
     var onVisibilityChange: ((WidgetKind?) -> Void)?
 
-    init(monitor: SystemMonitor, settings: AppSettings, actions: PanelActions) {
+    init(monitor: SystemMonitor, settings: AppSettings, calendar: CalendarModel, actions: PanelActions) {
         self.monitor = monitor
         self.settings = settings
+        self.calendar = calendar
         self.actions = actions
         super.init()
         actions.closePanelHandler = { [weak self] in self?.close() }
@@ -50,7 +52,7 @@ final class PanelController: NSObject {
         onVisibilityChange?(kind)
 
         let panel = self.panel ?? makePanel()
-        let root = PanelRoot(kind: kind, monitor: monitor, settings: settings, actions: actions)
+        let root = PanelRoot(kind: kind, monitor: monitor, settings: settings, calendar: calendar, actions: actions)
         if let hosting {
             hosting.rootView = root
         } else {

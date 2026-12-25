@@ -4,12 +4,17 @@ import SwiftUI
 
 struct SettingsView: View {
     @Bindable var settings: AppSettings
+    var hasGPU: Bool
     private let hasBattery = BatteryReader.hasBattery
 
     var body: some View {
         Form {
             Section("Menu Bar") {
                 Toggle("CPU", isOn: $settings.showCPU)
+                Toggle("GPU", isOn: hasGPU ? $settings.showGPU : .constant(false))
+                    .disabled(!hasGPU)
+                Toggle("Show GPU percentage", isOn: $settings.showGPUPercent)
+                    .disabled(!hasGPU || !settings.showGPU)
                 Toggle("Memory", isOn: $settings.showMemory)
                 Toggle("Network", isOn: $settings.showNetwork)
                 Toggle("Battery", isOn: hasBattery ? $settings.showBattery : .constant(false))
@@ -17,12 +22,12 @@ struct SettingsView: View {
                 if !hasBattery {
                     Text("This Mac has no battery.").font(.caption).foregroundStyle(.secondary)
                 }
+                Toggle("Clock and calendar", isOn: $settings.showCalendar)
                 Picker("Update every", selection: $settings.updateInterval) {
                     ForEach(AppSettings.intervals, id: \.self) { value in
                         Text(value < 1 ? "0.5 seconds" : "\(Int(value)) second\(value == 1 ? "" : "s")").tag(value)
                     }
                 }
-                Toggle("Move widgets with ⌥-drag (as well as ⌘-drag)", isOn: $settings.optionDragToMove)
             }
             Section("Panels") {
                 Toggle("Group helper processes by app", isOn: $settings.groupProcessesByApp)
@@ -57,11 +62,16 @@ final class SettingsWindowController {
     private var window: NSWindow?
     private let settings: AppSettings
 
-    init(settings: AppSettings) { self.settings = settings }
+    private let hasGPU: Bool
+
+    init(settings: AppSettings, hasGPU: Bool) {
+        self.settings = settings
+        self.hasGPU = hasGPU
+    }
 
     func show() {
         if window == nil {
-            let hosting = NSHostingController(rootView: SettingsView(settings: settings))
+            let hosting = NSHostingController(rootView: SettingsView(settings: settings, hasGPU: hasGPU))
             hosting.sizingOptions = [.preferredContentSize]
             let window = NSWindow(contentViewController: hosting)
             window.title = "mac-stats Settings"

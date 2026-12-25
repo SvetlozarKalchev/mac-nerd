@@ -45,6 +45,12 @@ final class SystemMonitor {
     private(set) var memoryHistory = History<Double>(capacity: historyCapacity)
     private(set) var network: NetworkSample = .zero
     private(set) var netHistory = History<NetPoint>(capacity: historyCapacity)
+    private(set) var gpu = GPUSample()
+    private(set) var gpuHistory = TickHistory(capacity: historyCapacity)
+    /// nil if no GPU driver publishes statistics.
+    let gpuInfo: GPUInfo?
+    /// Read at launch, then only while the GPU panel is open.
+    private(set) var neuralEngine = NeuralEngineInfo.read()
     private(set) var uptime: Double = 0
     private(set) var processes: ProcessSnapshot = .empty
     private(set) var traffic: [TrafficRow] = []
@@ -67,11 +73,14 @@ final class SystemMonitor {
 
     @ObservationIgnored private let settings: AppSettings
     @ObservationIgnored private let cpuSampler = CPUSampler()
+    @ObservationIgnored private let gpuSampler: GPUSampler?
     @ObservationIgnored private let memorySampler = MemorySampler()
     @ObservationIgnored private let networkSampler = NetworkSampler()
     @ObservationIgnored private let processSampler = ProcessSampler()
     @ObservationIgnored private let netTop = NetTopMonitor()
     @ObservationIgnored private var tickTask: Task<Void, Never>?
+    /// System uptime of the last GPU read.
+    @ObservationIgnored private var gpuReadAt: Double?
     @ObservationIgnored private var processTask: Task<Void, Never>?
     @ObservationIgnored private var trafficTask: Task<Void, Never>?
     @ObservationIgnored private var publicIPFetchedAt: Date?
@@ -81,6 +90,17 @@ final class SystemMonitor {
 
     init(settings: AppSettings) {
         self.settings = settings
+        gpuSampler = GPUSampler()
+        gpuInfo = gpuSampler?.info
+    }
+
+    /// Whether this Mac has the hardware a widget needs.
+    func isAvailable(_ kind: WidgetKind) -> Bool {
+        switch kind {
+        case .gpu: gpuInfo != nil
+        case .battery: hasBattery
+        case .cpu, .memory, .network, .calendar: true
+        }
     }
 
     func start() {
@@ -122,6 +142,8 @@ final class SystemMonitor {
             cpu = c
             cpuHistory.append(CPUPoint(user: c.user, system: c.system))
         }
+        readGPUIfDue()
+        if visiblePanel == .gpu { refreshNeuralEngine() }
         let l = SystemInfo.loadAverage()
         load = l
         loadHistory.append(l)
@@ -148,6 +170,51 @@ final class SystemMonitor {
         onTick?()
     }
 
+    /// Whether a panel that shows GPU data is open.
+    private var gpuPanelOpen: Bool { visiblePanel == .gpu || visiblePanel == .cpu }
+
+    private var secondsSinceGPURead: Double? { gpuReadAt.map { ProcessInfo.processInfo.systemUptime - $0 } }
+
+    private func readGPUIfDue() {
+        gpuHistory.tick()
+        // Without a value yet (start, or after a pause) the next tick completes the first reading.
+        let since = gpu.utilization == nil ? nil : secondsSinceGPURead
+        if GPUReadPolicy.isDue(panelOpen: gpuPanelOpen, widgetVisible: settings.showGPU,
+                               sinceLastRead: since, tickInterval: settings.updateInterval) {
+            readGPU()
+        }
+    }
+
+    private func readGPU() {
+        guard let gpuSampler else { return }
+        if let since = secondsSinceGPURead, GPUReadPolicy.isStale(sinceLastRead: since, tickInterval: settings.updateInterval) {
+            gpuSampler.reset()
+        }
+        guard let sample = gpuSampler.sample() else { return }
+        gpuReadAt = ProcessInfo.processInfo.systemUptime
+        gpu = sample
+        gpuHistory.record(sample.utilization)
+    }
+
+    /// Brings the GPU value up to date when something starts showing it between ticks.
+    private func gpuShown() {
+        // A very short interval would give a noisy value; the last one is fresh enough.
+        if let since = secondsSinceGPURead, since < 0.5 { return }
+        readGPU()
+    }
+
+    /// Call when a setting changed: the GPU widget may just have been turned on.
+    func settingsChanged() {
+        guard settings.showGPU, let since = secondsSinceGPURead,
+              GPUReadPolicy.isStale(sinceLastRead: since, tickInterval: settings.updateInterval) else { return }
+        readGPU()
+    }
+
+    private func refreshNeuralEngine() {
+        let current = NeuralEngineInfo.read()
+        if current != neuralEngine { neuralEngine = current }
+    }
+
     private func refreshBattery(details: Bool) {
         guard var info = BatteryReader.read(details: details) else { return }
         // Keep the last known details when only the cheap power-source info was read.
@@ -162,6 +229,7 @@ final class SystemMonitor {
     }
 
     var peakLoad: Double { loadHistory.values.map(\.one).max() ?? 0 }
+    var peakGPU: Double { gpuHistory.peak ?? 0 }
     var peakUpload: Double { netHistory.values.map(\.up).max() ?? 0 }
     var peakDownload: Double { netHistory.values.map(\.down).max() ?? 0 }
 
@@ -171,11 +239,12 @@ final class SystemMonitor {
         processTask?.cancel(); processTask = nil
         trafficTask?.cancel(); trafficTask = nil
 
-        guard let panel = visiblePanel else { return }
+        // The calendar panel shows nothing that is sampled here.
+        guard let panel = visiblePanel, panel != .calendar else { return }
+        if gpuPanelOpen { gpuShown() }
+        if panel == .gpu { refreshNeuralEngine() }
         if panel == .battery, hasBattery { refreshBattery(details: true) }
-        if panel == .cpu || panel == .memory || panel == .network || panel == .battery {
-            startProcessSampling()
-        }
+        startProcessSampling()
         if panel == .network {
             if settings.showNetworkProcesses { startTrafficSampling() }
             if settings.autoFetchPublicIP { refreshPublicIPIfStale() }
@@ -193,7 +262,8 @@ final class SystemMonitor {
                 // Exact footprints of other users' processes (via `top`, ~1.3 s CPU per minute)
                 // only matter for the memory list.
                 let foreign = self?.visiblePanel == .memory
-                let snapshot = await sampler.sample(limit: 10, groupByApp: group, foreignFootprints: foreign)
+                let snapshot = await sampler.sample(limit: 10, groupByApp: group, foreignFootprints: foreign,
+                                                    gpu: self?.visiblePanel == .gpu)
                 guard let self, !Task.isCancelled else { return }
                 if !snapshot.byCPU.isEmpty || !first || self.processes.byCPU.isEmpty {
                     self.processes = snapshot

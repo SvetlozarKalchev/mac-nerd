@@ -40,6 +40,17 @@ public enum RenderKeys {
     /// 0 normal, 1 warning (≥ 50 %), 2 critical (≥ 80 %) — the colour steps the widget uses.
     public static func pressureBucket(_ p: Double) -> Int { p >= 0.8 ? 2 : (p >= 0.5 ? 1 : 0) }
 
+    public struct GPU: Hashable, Sendable {
+        /// nil when the percentage is hidden, so only visible bar changes cause a redraw.
+        public var percent: String?
+        public var fillPixels: Int
+    }
+
+    public static func gpu(utilization: Double?, showsPercent: Bool, barHeight: Double, scale: Double) -> GPU {
+        GPU(percent: showsPercent ? utilization.map { Fmt.percent($0) } ?? "–" : nil,
+            fillPixels: pixels(utilization ?? 0, height: barHeight, scale: scale))
+    }
+
     public struct Network: Hashable, Sendable {
         public var up: String
         public var down: String

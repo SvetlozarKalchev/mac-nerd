@@ -2,14 +2,16 @@ import AppKit
 import MacStatsCore
 
 enum WidgetKind: String, CaseIterable, Identifiable, Sendable {
-    case cpu, memory, network, battery
+    case cpu, gpu, memory, network, battery, calendar
     var id: String { rawValue }
     var title: String {
         switch self {
         case .cpu: "CPU"
+        case .gpu: "GPU"
         case .memory: "Memory"
         case .network: "Network"
         case .battery: "Battery"
+        case .calendar: "Calendar"
         }
     }
     /// Stable autosave name: macOS persists the ⌘-drag position of the item under this key.
@@ -67,7 +69,7 @@ class StatusWidgetView: NSView {
 
     // MARK: Cached text
 
-    private static var labelImages: [String: NSImage] = [:]
+    private static var labelImages: [String: (image: CGImage, size: NSSize)] = [:]
     private static var textSizes: [String: NSSize] = [:]
 
     /// Draws a tiny vertical label ("C / P / U") centred in `rect`, from a bitmap rendered once
@@ -76,27 +78,24 @@ class StatusWidgetView: NSView {
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let scale = pixelScale
         let key = "\(text)|\(dark)|\(scale)"
-        let image: NSImage
-        if let cached = Self.labelImages[key] {
-            image = cached
-        } else {
-            image = Self.renderVerticalLabel(text, color: color, scale: scale)
-            Self.labelImages[key] = image
-        }
-        let size = image.size
-        image.draw(in: NSRect(x: (rect.midX - size.width / 2).rounded(), y: (rect.midY - size.height / 2).rounded(),
-                              width: size.width, height: size.height),
-                   from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        if Self.labelImages[key] == nil { Self.labelImages[key] = Self.renderVerticalLabel(text, color: color, scale: scale) }
+        guard let (image, size) = Self.labelImages[key], let ctx = NSGraphicsContext.current?.cgContext else { return }
+        // Straight Core Graphics copy: cheaper than NSImage drawing. The view is flipped, images aren't.
+        ctx.saveGState()
+        ctx.translateBy(x: (rect.midX - size.width / 2).rounded(), y: (rect.midY - size.height / 2).rounded() + size.height)
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.draw(image, in: CGRect(origin: .zero, size: size))
+        ctx.restoreGState()
     }
 
-    private static func renderVerticalLabel(_ text: String, color: NSColor, scale: CGFloat) -> NSImage {
+    private static func renderVerticalLabel(_ text: String, color: NSColor, scale: CGFloat) -> (image: CGImage, size: NSSize)? {
         let attrs: [NSAttributedString.Key: Any] = [.font: labelFont, .foregroundColor: color]
         let chars = Array(text)
         let step: CGFloat = 6.6
         let size = NSSize(width: 8, height: (step * CGFloat(chars.count)).rounded(.up))
         guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale),
                                          bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return NSImage(size: size) }
+                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
         rep.size = size
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
@@ -108,9 +107,7 @@ class StatusWidgetView: NSView {
             s.draw(at: NSPoint(x: (size.width - glyph.width) / 2, y: y))
         }
         NSGraphicsContext.restoreGraphicsState()
-        let image = NSImage(size: size)
-        image.addRepresentation(rep)
-        return image
+        return rep.cgImage.map { ($0, size) }
     }
 
     /// Size of `text` in `font`, measured once.
@@ -128,6 +125,31 @@ class StatusWidgetView: NSView {
         let originX = x.map { $0 - size.width } ?? left
         NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: color])
             .draw(at: NSPoint(x: originX, y: centerY - size.height / 2))
+    }
+
+    // MARK: Vertical usage bar
+
+    /// Height of the bar's fill area.
+    var fillAreaHeight: CGFloat { min(17, max(8, bounds.height - 4)) - 3 }
+
+    /// Outlined 6 pt wide bar filled from the bottom; returns its frame.
+    @discardableResult
+    func drawVerticalBar(_ fraction: Double, x: CGFloat, tint: NSColor, foreground fg: NSColor) -> NSRect {
+        let h = bounds.height
+        let barHeight: CGFloat = min(17, h - 4)
+        let bar = NSRect(x: x, y: (h - barHeight) / 2, width: 6, height: barHeight)
+        let track = NSBezierPath(roundedRect: bar.insetBy(dx: 0.5, dy: 0.5), xRadius: 1.5, yRadius: 1.5)
+        fg.withAlphaComponent(0.07).setFill()
+        track.fill()
+        fg.withAlphaComponent(0.35).setStroke()
+        track.lineWidth = 1
+        track.stroke()
+        let inner = bar.insetBy(dx: 1.5, dy: 1.5)
+        let fillH = max(1, CGFloat(RenderKeys.pixels(fraction, height: Double(inner.height), scale: Double(pixelScale))) / pixelScale)
+        tint.setFill()
+        NSBezierPath(roundedRect: NSRect(x: inner.minX, y: inner.maxY - fillH, width: inner.width, height: fillH),
+                     xRadius: 0.75, yRadius: 0.75).fill()
+        return bar
     }
 
     static func textWidth(_ text: String) -> CGFloat {
@@ -216,13 +238,45 @@ final class CPUWidgetView: StatusWidgetView {
     }
 }
 
+// MARK: - GPU
+
+/// Vertical utilization bar + percentage.
+final class GPUWidgetView: StatusWidgetView {
+    var utilization: Double? {
+        didSet { updateRenderKey() }
+    }
+    /// Off = label and bar only.
+    var showsPercent = true {
+        didSet { if showsPercent != oldValue { updateRenderKey() } }
+    }
+
+    private func updateRenderKey() {
+        setRenderKey(RenderKeys.gpu(utilization: utilization, showsPercent: showsPercent,
+                                    barHeight: Double(fillAreaHeight), scale: Double(pixelScale)))
+    }
+
+    private static let percentFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+    private let textWidth = ceil(StatusWidgetView.measure("100%", font: GPUWidgetView.percentFont).width)
+    override var preferredWidth: CGFloat { 4 + 7 + 3 + 6 + (showsPercent ? 4 + textWidth : 0) + 4 }
+
+    override func draw(_ dirtyRect: NSRect) {
+        noteDraw()
+        let fg = NSColor.labelColor
+        let h = bounds.height
+        drawVerticalLabel("GPU", in: NSRect(x: 4, y: 0, width: 7, height: h), color: fg)
+        drawVerticalBar(utilization ?? 0, x: 4 + 7 + 3, tint: Palette.gpu, foreground: fg)
+        guard showsPercent else { return }
+        drawText(utilization.map { Fmt.percent($0) } ?? "–", rightAlignedTo: bounds.width - 4, leftAt: 0, centerY: h / 2,
+                 color: fg, font: Self.percentFont)
+    }
+}
+
 // MARK: - Memory
 
 final class MemoryWidgetView: StatusWidgetView {
     var sample: MemorySample = .zero {
         didSet { setRenderKey(RenderKeys.memory(sample, barHeight: Double(fillAreaHeight), scale: Double(pixelScale))) }
     }
-    private var fillAreaHeight: CGFloat { min(17, max(8, bounds.height - 4)) - 3 }
     private let textWidth = StatusWidgetView.textWidth("F: 888,88 GB")
     override var preferredWidth: CGFloat { 4 + 7 + 3 + 6 + 5 + textWidth + 4 }
 
@@ -233,19 +287,7 @@ final class MemoryWidgetView: StatusWidgetView {
         drawVerticalLabel("MEM", in: NSRect(x: 4, y: 0, width: 7, height: h), color: fg)
 
         // Vertical usage bar, tinted by memory pressure.
-        let barHeight: CGFloat = min(17, h - 4)
-        let bar = NSRect(x: 4 + 7 + 3, y: (h - barHeight) / 2, width: 6, height: barHeight)
-        let track = NSBezierPath(roundedRect: bar.insetBy(dx: 0.5, dy: 0.5), xRadius: 1.5, yRadius: 1.5)
-        fg.withAlphaComponent(0.07).setFill()
-        track.fill()
-        fg.withAlphaComponent(0.35).setStroke()
-        track.lineWidth = 1
-        track.stroke()
-        let inner = bar.insetBy(dx: 1.5, dy: 1.5)
-        let fillH = max(1, CGFloat(RenderKeys.pixels(sample.usedFraction, height: Double(inner.height), scale: Double(pixelScale))) / pixelScale)
-        Palette.pressure(sample.pressure).setFill()
-        NSBezierPath(roundedRect: NSRect(x: inner.minX, y: inner.maxY - fillH, width: inner.width, height: fillH),
-                     xRadius: 0.75, yRadius: 0.75).fill()
+        let bar = drawVerticalBar(sample.usedFraction, x: 4 + 7 + 3, tint: Palette.pressure(sample.pressure), foreground: fg)
 
         let textX = bar.maxX + 5
         let right = textX + textWidth
@@ -382,5 +424,35 @@ final class BatteryWidgetView: StatusWidgetView {
         path.stroke()
         (filled ? NSColor.white : NSColor.labelColor).setFill()
         path.fill()
+    }
+}
+
+// MARK: - Clock
+
+/// Day and time. As wide as its widest text, so its neighbours don't move when the time changes.
+final class ClockWidgetView: StatusWidgetView {
+    private(set) var text = ""
+    private var format: CalendarFormat?
+    private var textWidth: CGFloat = 60
+
+    private static let clockFont = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+    override var preferredWidth: CGFloat { 4 + textWidth + 4 }
+
+    func show(_ text: String, format: CalendarFormat) {
+        // Languages and 12/24-hour clocks differ in width.
+        if self.format != format {
+            self.format = format
+            textWidth = ceil(format.clockSamples.map { NSAttributedString(string: $0, attributes: [.font: Self.clockFont]).size().width }.max() ?? 60)
+            needsDisplay = true
+        }
+        self.text = text
+        setRenderKey(text)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        noteDraw()
+        let width = Self.measure(text, font: Self.clockFont).width
+        drawText(text, rightAlignedTo: nil, leftAt: (bounds.width - width) / 2, centerY: bounds.height / 2,
+                 color: .labelColor, font: Self.clockFont)
     }
 }

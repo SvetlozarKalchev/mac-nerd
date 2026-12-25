@@ -17,6 +17,7 @@ let package = Package(
             dependencies: ["MacStatsCore"],
             linkerSettings: [
                 .linkedFramework("AppKit"),
+                .linkedFramework("EventKit"),
                 .linkedFramework("SwiftUI"),
                 .linkedFramework("ServiceManagement"),
             ]

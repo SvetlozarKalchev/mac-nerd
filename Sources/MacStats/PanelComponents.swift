@@ -169,6 +169,25 @@ enum ProcessRowMetrics {
     /// Leading inset of member rows: their names line up with the group's name.
     static let memberIndent: CGFloat = chevronWidth + chevronGap + iconSize + 7
     static let memberRowHeight: CGFloat = 15
+    static let rowHeight: CGFloat = 18
+    static let rowSpacing: CGFloat = 3
+
+    /// Height of a list of `rows` collapsed rows.
+    static func listHeight(rows: Int) -> CGFloat {
+        CGFloat(rows) * rowHeight + CGFloat(max(0, rows - 1)) * rowSpacing
+    }
+}
+
+/// A short list that always takes the height of `count` rows, top-aligned, however many rows it
+/// currently has, so the panel never resizes when entries come and go.
+struct FixedRows<Content: View>: View {
+    var count: Int
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(spacing: ProcessRowMetrics.rowSpacing) { content }
+            .frame(height: ProcessRowMetrics.listHeight(rows: count), alignment: .top)
+    }
 }
 
 /// The processes of an expanded group: indented under the group's name, smaller and dimmer,
@@ -240,7 +259,7 @@ struct PlaceholderRows: View {
         Text(text)
             .font(.system(size: 12))
             .foregroundStyle(Color.panelSecondary)
-            .frame(maxWidth: .infinity, minHeight: CGFloat(count) * 18 + CGFloat(max(0, count - 1)) * 6)
+            .frame(maxWidth: .infinity, minHeight: ProcessRowMetrics.listHeight(rows: count))
     }
 }
 
@@ -333,6 +352,29 @@ struct CPUHistoryChart: View {
                      with: .linearGradient(Gradient(colors: [user.opacity(0.85), user.opacity(0.35)]), startPoint: CGPoint(x: 0, y: size.height * 0.4), endPoint: CGPoint(x: 0, y: size.height)))
             ctx.stroke(ChartPath.smooth(totalPts), with: .color(sys), lineWidth: 1.2)
             ctx.stroke(ChartPath.smooth(userPts), with: .color(user.opacity(0.95)), lineWidth: 1)
+        }
+        .background(GridLines())
+    }
+}
+
+struct GPUHistoryChart: View {
+    /// Utilization, 0...1; nil = not measured (gap).
+    var points: [Double?]
+    var capacity: Int
+
+    var body: some View {
+        Canvas { ctx, size in
+            let h = size.height - 2
+            let color = Color(Palette.gpu)
+            for run in TickHistory.runs(points) where run.values.count > 1 {
+                let pts = run.values.enumerated().map { i, v in
+                    CGPoint(x: ChartPath.x(index: run.start + i, count: points.count, capacity: capacity, width: size.width),
+                            y: size.height - min(1, v) * h)
+                }
+                ctx.fill(ChartPath.area(pts, baseline: size.height),
+                         with: .linearGradient(Gradient(colors: [color.opacity(0.7), color.opacity(0.25)]), startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
+                ctx.stroke(ChartPath.smooth(pts), with: .color(color), lineWidth: 1.2)
+            }
         }
         .background(GridLines())
     }
@@ -441,6 +483,8 @@ struct PanelFooter: View {
             FooterButton(symbol: "waveform.path.ecg.rectangle", help: "Open Activity Monitor") { actions.openActivityMonitor() }
             if kind == .battery {
                 FooterButton(symbol: "battery.100percent", help: "Battery Settings") { actions.openBatterySettings() }
+            } else if kind == .calendar {
+                FooterButton(symbol: "calendar", help: "Open Calendar") { actions.openCalendarApp() }
             } else {
                 FooterButton(symbol: "network", help: "Network Settings") { actions.openNetworkSettings() }
             }
@@ -482,6 +526,7 @@ private struct FooterButton: View {
 final class PanelActions {
     @ObservationIgnored var openSettingsHandler: () -> Void = {}
     @ObservationIgnored var closePanelHandler: () -> Void = {}
+    @ObservationIgnored var requestCalendarAccessHandler: () -> Void = {}
 
     /// Expanded process groups, keyed by `ProcessEntry.id` (the app bundle path for groups), so
     /// the state survives refreshes and re-sorting. Shared by the CPU and memory lists and kept
@@ -516,6 +561,30 @@ final class PanelActions {
         if let url = URL(string: "x-apple.systempreferences:com.apple.Battery-Settings.extension") {
             NSWorkspace.shared.open(url)
         }
+    }
+
+    func openCalendarApp() {
+        closePanelHandler()
+        open(bundleID: "com.apple.iCal")
+    }
+
+    func openCalendarPrivacySettings() {
+        closePanelHandler()
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    /// The panel closes first: it would float above the dialog in which macOS asks.
+    func requestCalendarAccess() {
+        closePanelHandler()
+        requestCalendarAccessHandler()
+    }
+
+    /// `MeetingLink` only exists for recognised meeting services.
+    func join(_ meeting: MeetingLink) {
+        closePanelHandler()
+        NSWorkspace.shared.open(meeting.url)
     }
 
     func openSettings() {

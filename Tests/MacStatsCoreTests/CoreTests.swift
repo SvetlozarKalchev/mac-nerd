@@ -429,3 +429,163 @@ import Testing
         #expect(ProcessMemberList(members, order: .cpu, limit: 0).hiddenCount == 3)
     }
 }
+
+@Suite struct GPUTests {
+    @Test func parsesPerformanceStatistics() {
+        let s = GPUSample.parse(["Device Utilization %": 73, "Renderer Utilization %": 72, "Tiler Utilization %": 130,
+                                 "In use system memory": 2_934_325_248, "Alloc system memory": 8_274_509_824,
+                                 "In use system memory (driver)": 0])
+        #expect(s == GPUSample(utilization: 0.73, renderer: 0.72, tiler: 1, memoryInUse: 2_934_325_248, memoryAllocated: 8_274_509_824))
+    }
+
+    @Test func missingOrInvalidStatisticsStayUnknown() {
+        #expect(GPUSample.parse([:]) == GPUSample())
+        #expect(GPUSample.parse(["Device Utilization %": "73", "In use system memory": -1]) == GPUSample())
+    }
+
+    @Test func parsesInfo() {
+        #expect(GPUInfo.parse(model: "Apple M5 Pro", coreCount: 20) == GPUInfo(name: "Apple M5 Pro", coreCount: 20))
+        #expect(GPUInfo.parse(model: Data("Some GPU\0".utf8), coreCount: nil) == GPUInfo(name: "Some GPU", coreCount: nil))
+        #expect(GPUInfo.parse(model: nil, coreCount: 0) == GPUInfo(name: "GPU", coreCount: nil))
+    }
+
+    @Test func neuralAcceleratorsOnlyForKnownChips() {
+        #expect(GPUInfo(name: "Apple M5 Pro", coreCount: 20).neuralAcceleratorCount == 20)
+        #expect(GPUInfo(name: "Apple M5", coreCount: nil).neuralAcceleratorCount == nil)
+        #expect(GPUInfo(name: "Apple M4 Pro", coreCount: 20).neuralAcceleratorCount == nil)
+        #expect(GPUInfo(name: "Apple M99", coreCount: 20).neuralAcceleratorCount == nil)
+    }
+
+    @Test func parsesNeuralEngines() {
+        let on: [String: Any] = ["CurrentPowerState": 1], off: [String: Any] = ["CurrentPowerState": 0]
+        let cores: [String: Any] = ["ANEDevicePropertyNumANECores": 16]
+        #expect(NeuralEngineInfo.parse([]) == nil)
+        let one = NeuralEngineInfo.parse([(cores, off)])
+        #expect(one == NeuralEngineInfo(coresPerEngine: [16], isPoweredOn: false))
+        #expect(one?.coresLabel == "16 cores")
+        let two = NeuralEngineInfo.parse([(cores, off), (cores, on)])
+        #expect(two?.isPoweredOn == true)
+        #expect(two?.coresLabel == "2 × 16 cores")
+        let bare = NeuralEngineInfo.parse([(nil, nil)])
+        #expect(bare?.isPoweredOn == nil)
+        #expect(bare?.coresLabel == "Present")
+    }
+
+    @Test func renderKeyChangesOnlyWithVisibleContent() {
+        func key(_ u: Double?, percent: Bool = true) -> RenderKeys.GPU {
+            RenderKeys.gpu(utilization: u, showsPercent: percent, barHeight: 14, scale: 2)
+        }
+        // Without the percentage only the bar's pixels count; toggling it always redraws.
+        #expect(key(0.50, percent: false) == key(0.51, percent: false))
+        #expect(key(0.50, percent: false) != key(0.60, percent: false))
+        #expect(key(0.50, percent: false) != key(0.50))
+        #expect(key(0.500) == key(0.501))
+        #expect(key(0.50) != key(0.51))
+        #expect(key(nil) != key(0))
+    }
+
+    /// Sanity check against the real machine; passes trivially where no GPU driver is published.
+    @Test func liveSampleIsInRange() async {
+        guard let sampler = GPUSampler() else { return }
+        _ = sampler.sample()
+        try? await Task.sleep(for: .milliseconds(100))
+        let s = sampler.sample()
+        #expect((0...1).contains(s?.utilization ?? -1))
+        #expect(!sampler.info.name.isEmpty)
+    }
+}
+
+@Suite struct GPUProcessTests {
+    @Test func parsesClient() {
+        let usage: [[String: Any]] = [["API": "Metal", "accumulatedGPUTime": 100, "lastSubmittedTime": 9], ["accumulatedGPUTime": 23], [:]]
+        #expect(GPUClient.parse(creator: "pid 400, WindowServer", usage: usage) == GPUClient(pid: 400, gpuTime: 123))
+        #expect(GPUClient.parse(creator: "pid 7, a, b 12", usage: []) == GPUClient(pid: 7, gpuTime: 0))
+        #expect(GPUClient.parse(creator: "WindowServer", usage: usage) == nil)
+        #expect(GPUClient.parse(creator: nil, usage: usage) == nil)
+    }
+
+    @Test func usageSumsConnectionsPerProcess() {
+        let old: [UInt64: GPUClient] = [1: .init(pid: 10, gpuTime: 100), 2: .init(pid: 10, gpuTime: 50),
+                                        3: .init(pid: 20, gpuTime: 500), 4: .init(pid: 30, gpuTime: 5)]
+        let new: [UInt64: GPUClient] = [1: .init(pid: 10, gpuTime: 300), 2: .init(pid: 10, gpuTime: 150),
+                                        3: .init(pid: 20, gpuTime: 400), // counter went down
+                                        5: .init(pid: 40, gpuTime: 250)] // opened in the interval; 4 closed
+        let usage = GPUProcessReader.usage(from: old, to: new, nanoseconds: 1000)
+        #expect(usage == [10: 30, 40: 25])
+        #expect(GPUProcessReader.usage(from: old, to: new, nanoseconds: 0).isEmpty)
+    }
+
+    @Test func groupsAndMembersCarryGPU() {
+        func row(_ pid: pid_t, _ gpu: Double) -> ProcessEntry {
+            ProcessEntry(id: "A", name: "A", pid: pid, cpu: 0, memory: 0, bundlePath: nil, executablePath: nil, processCount: 1, gpu: gpu)
+        }
+        let rows = [row(1, 5), row(2, 20), row(3, 1)]
+        #expect(ProcessSampler.merge(rows).first?.gpu == 26)
+        let members = ProcessSampler.members(of: ["A"], rows: rows, names: ["a", "b", "c"])["A"] ?? []
+        let list = ProcessMemberList(members, order: .gpu, limit: 2)
+        #expect(list.shown.map(\.pid) == [2, 1])
+        #expect(list.hiddenGPU == 1)
+    }
+
+    @Test func samplerReportsGPUOnlyWhenAsked() async {
+        let sampler = ProcessSampler()
+        #expect(await sampler.sample(gpu: true).byGPU == nil) // baseline
+        try? await Task.sleep(for: .milliseconds(200))
+        let snapshot = await sampler.sample(gpu: true)
+        if snapshot.gpuSupported { #expect(snapshot.byGPU != nil) }
+        #expect(await sampler.sample().byGPU == nil)
+    }
+}
+
+@Suite struct GPUTimelineTests {
+    @Test func utilizationComesFromAccumulatedTime() {
+        let driver = GPUSample(utilization: 0.9, renderer: 0.8, tiler: 0.7, memoryInUse: 5)
+        let last = GPUSample(utilization: 0.5, renderer: 0.4, tiler: 0.3)
+        #expect(GPUSampler.combine(driver: driver, previous: last, clients: .usage([1: 30, 2: 9])) ==
+                GPUSample(utilization: 0.39, renderer: 0.8, tiler: 0.7, memoryInUse: 5))
+        #expect(GPUSampler.combine(driver: driver, previous: last, clients: .usage([1: 80, 2: 40])).utilization == 1)
+        #expect(GPUSampler.combine(driver: driver, previous: last, clients: .baseline).utilization == nil)
+        #expect(GPUSampler.combine(driver: driver, previous: last, clients: .unsupported) == driver)
+        // The driver's figures were just read by another program: keep the previous ones.
+        let zero = GPUSample(utilization: 0, renderer: 0, tiler: 0)
+        #expect(GPUSampler.combine(driver: zero, previous: last, clients: .usage([1: 39])).renderer == 0.4)
+        #expect(GPUSampler.combine(driver: zero, previous: last, clients: .usage([:])) == zero)
+    }
+
+    @Test func readPolicy() {
+        func due(_ panel: Bool, _ widget: Bool, _ since: Double?, tick: Double = 1) -> Bool {
+            GPUReadPolicy.isDue(panelOpen: panel, widgetVisible: widget, sinceLastRead: since, tickInterval: tick)
+        }
+        #expect(due(true, false, 0.9))
+        #expect(!due(false, false, nil))
+        #expect(!due(false, false, 100))
+        #expect(due(false, true, nil))
+        #expect(!due(false, true, 4.02))
+        #expect(due(false, true, 4.95))
+        #expect(!due(false, true, 4.5, tick: 0.5))
+        #expect(!GPUReadPolicy.isStale(sinceLastRead: 6, tickInterval: 1))
+        #expect(GPUReadPolicy.isStale(sinceLastRead: 60, tickInterval: 1))
+    }
+
+    @Test func readingFillsTheTicksItCovers() {
+        var h = TickHistory(capacity: 6)
+        h.tick(); h.record(nil)
+        h.tick(); h.record(0.2)
+        for _ in 0..<3 { h.tick() }
+        h.record(0.5)
+        #expect(h.values == [nil, 0.2, 0.5, 0.5, 0.5])
+        h.record(0.9) // between ticks (panel opened): no slot of its own
+        #expect(h.values.count == 5)
+        for _ in 0..<100 { h.tick() }
+        h.record(nil) // long unmeasured pause
+        #expect(h.values == Array(repeating: nil, count: 6))
+        #expect(h.peak == nil)
+    }
+
+    @Test func chartRuns() {
+        let runs = TickHistory.runs([nil, 0.1, 0.2, nil, nil, 0.3])
+        #expect(runs.map(\.start) == [1, 5])
+        #expect(runs.map(\.values) == [[0.1, 0.2], [0.3]])
+        #expect(TickHistory.runs([]).isEmpty)
+    }
+}

@@ -2,7 +2,7 @@ import AppKit
 import MacStatsCore
 import SwiftUI
 
-/// Rows in the CPU / memory process lists.
+/// Rows in the CPU / GPU / memory process lists.
 private let processRows = 10
 
 /// Root for every panel: dark material background is provided by the window; this adds the footer.
@@ -10,15 +10,18 @@ struct PanelRoot: View {
     var kind: WidgetKind
     var monitor: SystemMonitor
     var settings: AppSettings
+    var calendar: CalendarModel
     var actions: PanelActions
 
     var body: some View {
         VStack(spacing: 0) {
             switch kind {
             case .cpu: CPUPanelView(monitor: monitor)
+            case .gpu: GPUPanelView(monitor: monitor)
             case .memory: MemoryPanelView(monitor: monitor)
             case .network: NetworkPanelView(monitor: monitor, settings: settings)
             case .battery: BatteryPanelView(monitor: monitor)
+            case .calendar: CalendarPanelView(model: calendar)
             }
             PanelFooter(kind: kind)
         }
@@ -58,6 +61,20 @@ struct CPUPanelView: View {
                     .foregroundStyle(Color.panelSecondary)
                     .frame(maxWidth: .infinity)
                     .padding(.top, 2)
+            }
+
+            if let info = monitor.gpuInfo {
+                PanelSection(title: "GPU") {
+                    ChartBox(height: 44) {
+                        GPUHistoryChart(points: monitor.gpuHistory.values, capacity: SystemMonitor.historyCapacity)
+                    }
+                    VStack(spacing: 3) {
+                        StatRow(label: info.coreCount.map { "Utilization · \($0) cores" } ?? "Utilization",
+                                value: GPUPanelView.percent(monitor.gpu.utilization), swatch: Color(Palette.gpu))
+                        StatRow(label: "Memory In Use", value: GPUPanelView.memory(monitor.gpu.memoryInUse))
+                    }
+                    .padding(.top, 2)
+                }
             }
 
             PanelSection(title: "Processes") {
@@ -114,11 +131,12 @@ struct ProcessList: View {
     var entries: [ProcessEntry]
     /// Metric the list (and an expanded group's members) is sorted by.
     var order: ProcessMemberList.Order
+    var emptyText = "Sampling processes…"
     @Environment(PanelActions.self) private var actions
 
     /// Height of the 10 collapsed rows. The list always takes exactly this height, so the panel
     /// never resizes when a group expands; expanded members scroll inside it.
-    static let height = CGFloat(processRows) * 18 + CGFloat(processRows - 1) * 3
+    static let height = ProcessRowMetrics.listHeight(rows: processRows)
 
     private var rows: ArraySlice<ProcessEntry> { entries.prefix(processRows) }
     /// The expanded group, if it is in the list.
@@ -128,7 +146,7 @@ struct ProcessList: View {
 
     var body: some View {
         if entries.isEmpty {
-            PlaceholderRows(count: processRows, text: "Sampling processes…")
+            PlaceholderRows(count: processRows, text: emptyText)
                 .frame(height: Self.height)
         } else {
             ScrollViewReader { proxy in
@@ -179,7 +197,7 @@ struct ProcessList: View {
 
 /// Placed inside a `ScrollView`'s content: forces the enclosing `NSScrollView` to thin overlay scrollers that hide when nothing
 /// overflows, whatever the "Show scroll bars" system setting is.
-private struct OverlayScrollers: NSViewRepresentable {
+struct OverlayScrollers: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { Probe() }
     func updateNSView(_ nsView: NSView, context: Context) { (nsView as? Probe)?.apply() }
 
@@ -226,7 +244,7 @@ private struct ProcessGroupRow: View {
         VStack(spacing: 2) {
             ProcessRowView(name: entry.name,
                            bundlePath: entry.bundlePath, executablePath: entry.executablePath,
-                           value: format(cpu: entry.cpu, memory: entry.memory),
+                           value: format(cpu: entry.cpu, memory: entry.memory, gpu: entry.gpu),
                            disclosure: isGroup ? (expanded ? .expanded : .collapsed) : .leaf)
                 .contentShape(Rectangle())
                 .background(
@@ -241,16 +259,94 @@ private struct ProcessGroupRow: View {
             if expanded, !entry.members.isEmpty {
                 let list = ProcessMemberList(entry.members, order: order)
                 ProcessMemberRows(list: list,
-                                  value: { format(cpu: $0.cpu, memory: $0.memory) },
+                                  value: { format(cpu: $0.cpu, memory: $0.memory, gpu: $0.gpu) },
                                   detail: order == .cpu ? { Fmt.memory($0.memory) } : nil,
-                                  hiddenValue: format(cpu: list.hiddenCPU, memory: list.hiddenMemory))
+                                  hiddenValue: format(cpu: list.hiddenCPU, memory: list.hiddenMemory, gpu: list.hiddenGPU))
                     .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: -6)), removal: .opacity))
             }
         }
     }
 
-    private func format(cpu: Double, memory: UInt64) -> String {
-        order == .cpu ? Fmt.cpuPercent(cpu) : Fmt.memory(memory)
+    private func format(cpu: Double, memory: UInt64, gpu: Double) -> String {
+        switch order {
+        case .cpu: Fmt.cpuPercent(cpu)
+        case .gpu: Fmt.cpuPercent(gpu)
+        case .memory: Fmt.memory(memory)
+        }
+    }
+}
+
+// MARK: - GPU
+
+struct GPUPanelView: View {
+    var monitor: SystemMonitor
+
+    // Every row is always present ("—" when a driver doesn't report it), so the panel keeps its size.
+    static func percent(_ value: Double?) -> String { value.map { Fmt.percent($0) } ?? "—" }
+    static func memory(_ value: UInt64?) -> String { value.map { Fmt.memory($0) } ?? "—" }
+
+    private var hasAIHardware: Bool { monitor.neuralEngine != nil || monitor.gpuInfo?.neuralAcceleratorCount != nil }
+
+    var body: some View {
+        let g = monitor.gpu
+        let info = monitor.gpuInfo
+        VStack(spacing: 0) {
+            PanelSection(title: "GPU") {
+                ChartBox(height: 84) {
+                    GPUHistoryChart(points: monitor.gpuHistory.values, capacity: SystemMonitor.historyCapacity)
+                }
+                VStack(spacing: 3) {
+                    StatRow(label: "Utilization", value: Self.percent(g.utilization), swatch: Color(Palette.gpu))
+                    StatRow(label: "Renderer", value: Self.percent(g.renderer))
+                    StatRow(label: "Tiler", value: Self.percent(g.tiler))
+                    StatRow(label: "Peak", value: Self.percent(monitor.peakGPU))
+                }
+                .padding(.top, 4)
+                Text([info?.name, info?.coreCount.map { "\($0) GPU cores" }].compactMap { $0 }.joined(separator: " · "))
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(Color.panelSecondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 2)
+            }
+
+            PanelSection(title: "Processes") {
+                let snapshot = monitor.processes
+                ProcessList(entries: snapshot.byGPU ?? [], order: .gpu,
+                            emptyText: !snapshot.gpuSupported ? "Not reported by this GPU's driver"
+                                : (snapshot.byGPU == nil ? "Sampling processes…" : "No GPU activity"))
+            }
+
+            PanelSection(title: "GPU Memory", showsDivider: hasAIHardware) {
+                let total = monitor.memory.total
+                Meter(fraction: total > 0 ? Double(g.memoryInUse ?? 0) / Double(total) : 0, color: Color(Palette.gpu), height: 9)
+                    .padding(.bottom, 2)
+                VStack(spacing: 3) {
+                    StatRow(label: "In Use", value: Self.memory(g.memoryInUse))
+                    StatRow(label: "Allocated", value: Self.memory(g.memoryAllocated))
+                    StatRow(label: "System Memory", value: Fmt.memory(total, digits: 0))
+                }
+            }
+
+            if hasAIHardware {
+                PanelSection(title: "AI Hardware", showsDivider: false) {
+                    VStack(spacing: 3) {
+                        if let engine = monitor.neuralEngine {
+                            StatRow(label: "Neural Engine", value: engine.coresLabel)
+                            StatRow(label: "Neural Engine Power", value: engine.isPoweredOn.map { $0 ? "On" : "Off (idle)" } ?? "—",
+                                    valueColor: engine.isPoweredOn == true ? Color(Palette.good) : .primary)
+                        }
+                        if let count = info?.neuralAcceleratorCount {
+                            StatRow(label: "GPU Neural Accelerators", value: "\(count) (1 per core)")
+                        }
+                    }
+                    Text("macOS has no public API for the load of these units.")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(Color.panelSecondary)
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 2)
+                }
+            }
+        }
     }
 }
 
@@ -346,17 +442,15 @@ struct NetworkPanelView: View {
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(n.primary?.isConnected == true ? Color(Palette.good) : Color.panelSecondary)
                 }
-                if let primary = n.primary {
-                    HStack {
-                        Text(primary.ipv4 ?? "—")
-                            .textSelection(.enabled)
-                        Spacer()
-                        Text(primary.bsdName)
-                    }
-                    .font(.system(size: 12))
-                    .monospacedDigit()
-                    .foregroundStyle(Color.panelSecondary)
+                HStack {
+                    Text(n.primary?.ipv4 ?? "—")
+                        .textSelection(.enabled)
+                    Spacer()
+                    Text(n.primary?.bsdName ?? "")
                 }
+                .font(.system(size: 12))
+                .monospacedDigit()
+                .foregroundStyle(Color.panelSecondary)
                 ChartBox(height: 92) {
                     NetworkChart(points: monitor.netHistory.values, capacity: SystemMonitor.historyCapacity)
                 }
@@ -405,16 +499,13 @@ struct NetworkPanelView: View {
                     }
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(Color.panelSecondary)
-                    VStack(spacing: 3) {
+                    FixedRows(count: 5) {
                         if monitor.traffic.isEmpty {
                             PlaceholderRows(count: 5, text: monitor.trafficLoading ? "Sampling with nettop…" : "No network activity")
                         } else {
                             ForEach(monitor.traffic.prefix(5)) { row in
                                 ProcessRowView(name: row.name, bundlePath: row.bundlePath, executablePath: row.executablePath,
                                                value: Fmt.rate(row.up), secondValue: Fmt.rate(row.down))
-                            }
-                            ForEach(0..<max(0, 5 - monitor.traffic.count), id: \.self) { _ in
-                                Color.clear.frame(height: 18)
                             }
                         }
                     }
@@ -523,8 +614,11 @@ struct BatteryPanelView: View {
                         if b.onACPower, let watts = b.adapterWatts {
                             StatRow(label: "Adapter", value: b.adapterName.map { "\($0)" } ?? "\(watts) W")
                         }
-                        if let power = b.batteryPower, abs(power) >= 0.05 {
-                            StatRow(label: power > 0 ? "Charging At" : "Discharging At", value: Fmt.watts(abs(power)))
+                        // Always present when known: the power hovers around 0 W on the adapter, and
+                        // a row that comes and goes would resize the panel.
+                        if let power = b.batteryPower {
+                            StatRow(label: abs(power) < 0.05 ? "Battery Power" : (power > 0 ? "Charging At" : "Discharging At"),
+                                    value: Fmt.watts(abs(power)))
                         }
                     }
                 }
@@ -546,9 +640,9 @@ struct BatteryPanelView: View {
 
                 PanelSection(title: "Apps Using Significant Energy", showsDivider: false) {
                     let apps = monitor.processes.byEnergy.prefix(5)
-                    VStack(spacing: 3) {
+                    FixedRows(count: 5) {
                         if apps.isEmpty {
-                            PlaceholderRows(count: 2, text: monitor.processes.processCount == 0 ? "Sampling…" : "No apps using significant energy")
+                            PlaceholderRows(count: 5, text: monitor.processes.processCount == 0 ? "Sampling…" : "No apps using significant energy")
                         } else {
                             ForEach(apps) { entry in
                                 ProcessRowView(name: entry.name, bundlePath: entry.bundlePath, executablePath: entry.executablePath,

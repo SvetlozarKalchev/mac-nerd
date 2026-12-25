@@ -26,6 +26,8 @@
     <true/>
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.utilities</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>mac-stats shows your upcoming events in its calendar panel. It only reads them; nothing is changed or sent anywhere.</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSHumanReadableCopyright</key>

@@ -12,6 +12,7 @@ enum Palette {
     static let active = NSColor(srgbRed: 1.00, green: 0.40, blue: 0.36, alpha: 1)
     static let compressed = NSColor(srgbRed: 0.62, green: 0.42, blue: 1.00, alpha: 1)
     static let inactive = NSColor(srgbRed: 0.98, green: 0.74, blue: 0.30, alpha: 1)
+    static let gpu = NSColor(srgbRed: 0.22, green: 0.80, blue: 0.70, alpha: 1)        // teal
     static let load1 = NSColor(srgbRed: 0.28, green: 0.66, blue: 1.00, alpha: 1)
     static let load5 = NSColor(srgbRed: 1.00, green: 0.42, blue: 0.36, alpha: 1)
     static let load15 = NSColor(srgbRed: 0.62, green: 0.62, blue: 0.66, alpha: 1)

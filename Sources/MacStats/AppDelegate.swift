@@ -5,10 +5,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let settings = AppSettings()
     private lazy var monitor = SystemMonitor(settings: settings)
     private let actions = PanelActions()
-    private lazy var panel = PanelController(monitor: monitor, settings: settings, actions: actions)
-    private lazy var statusItems = StatusItemController(monitor: monitor, settings: settings, panel: panel)
-    private lazy var settingsWindow = SettingsWindowController(settings: settings)
-    private var optionDrag: OptionDragController?
+    private let calendar = CalendarModel()
+    private lazy var panel = PanelController(monitor: monitor, settings: settings, calendar: calendar, actions: actions)
+    private lazy var statusItems = StatusItemController(monitor: monitor, settings: settings, calendar: calendar, panel: panel)
+    private lazy var settingsWindow = SettingsWindowController(settings: settings, hasGPU: monitor.isAvailable(.gpu))
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if let i = CommandLine.arguments.firstIndex(of: "--snapshot-expanded"), CommandLine.arguments.count > i + 1 {
@@ -17,24 +17,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Snapshotter.runExpanded(into: URL(fileURLWithPath: CommandLine.arguments[i + 1]), monitor: monitor, settings: settings, actions: actions)
             return
         }
+        if let i = CommandLine.arguments.firstIndex(of: "--snapshot-calendar"), CommandLine.arguments.count > i + 1 {
+            // Off-screen only, with made-up events: never reads the calendar.
+            Snapshotter.runCalendar(into: URL(fileURLWithPath: CommandLine.arguments[i + 1]), monitor: monitor, settings: settings, actions: actions)
+            return
+        }
+        if let i = CommandLine.arguments.firstIndex(of: "--snapshot"), CommandLine.arguments.count > i + 1 {
+            // Off-screen only: no status items.
+            monitor.start()
+            Snapshotter.run(into: URL(fileURLWithPath: CommandLine.arguments[i + 1]), monitor: monitor, settings: settings, actions: actions)
+            return
+        }
         actions.openSettingsHandler = { [weak self] in self?.settingsWindow.show() }
-        panel.onVisibilityChange = { [weak self] kind in self?.monitor.visiblePanel = kind }
+        actions.requestCalendarAccessHandler = { [weak self] in
+            Task { @MainActor in
+                guard let self else { return }
+                await self.calendar.requestAccess()
+                // Show the result, unless another panel was opened meanwhile.
+                if !self.panel.isVisible { self.statusItems.click(.calendar) }
+            }
+        }
+        panel.onVisibilityChange = { [weak self] kind in
+            self?.monitor.visiblePanel = kind
+            self?.calendar.isPanelOpen = kind == .calendar
+        }
+        calendar.observeClockChanges { [weak self] in self?.statusItems.refresh() }
         monitor.onTick = { [weak self] in
+            self?.calendar.tick()
             self?.statusItems.refresh()
             self?.panel.refreshLayout()
         }
-        settings.onChange = { [weak self] in self?.statusItems.sync() }
+        settings.onChange = { [weak self] in
+            self?.monitor.settingsChanged()
+            self?.statusItems.sync()
+        }
 
         monitor.start()
         statusItems.sync()
-
-        let drag = OptionDragController(hooks: .init(
-            kind: { [weak self] window in self?.statusItems.kind(for: window) },
-            isEnabled: { [weak self] in self?.settings.optionDragToMove ?? false },
-            move: { [weak self] kind, x in await self?.statusItems.move(kind, toMinX: x) },
-            click: { [weak self] kind in self?.statusItems.click(kind) }))
-        drag.install()
-        optionDrag = drag
 
         if ProcessInfo.processInfo.environment["MACSTATS_DEBUG"] != nil {
             // Debug: log how often each widget actually redraws.
@@ -49,11 +68,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let args = CommandLine.arguments
-        if let i = args.firstIndex(of: "--drag-selftest") {
-            DragSelfTest.run(modifier: args.count > i + 1 ? args[i + 1] : "option",
-                             dx: args.count > i + 2 ? CGFloat(Double(args[i + 2]) ?? -250) : -250, items: statusItems)
-            return
-        }
         if let i = args.firstIndex(of: "--open-panel"), args.count > i + 1, let kind = WidgetKind(rawValue: args[i + 1]) {
             // Debug aid: open a panel on launch and log where it went.
             Task { @MainActor [weak self] in
@@ -93,14 +107,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 NSApp.terminate(nil)
             }
         }
-                if let i = args.firstIndex(of: "--snapshot"), args.count > i + 1 {
-            Snapshotter.run(into: URL(fileURLWithPath: args[i + 1]), monitor: monitor, settings: settings, actions: actions)
-            return
-        }
-
 
         // If every widget is hidden there'd be no way back to Settings; open it instead.
-        if !settings.showCPU && !settings.showMemory && !settings.showNetwork && !(settings.showBattery && monitor.hasBattery) {
+        if !WidgetKind.allCases.contains(where: { settings.isVisible($0) && monitor.isAvailable($0) }) {
             settingsWindow.show()
         }
     }
@@ -113,6 +122,5 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         monitor.stop()
-        optionDrag?.uninstall()
     }
 }

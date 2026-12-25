@@ -88,9 +88,9 @@ final class AppSettings {
         launchAtLogin = status == .enabled
         switch status {
         case .requiresApproval:
-            launchAtLoginMessage = "Approve mac-stats in System Settings › General › Login Items."
+            launchAtLoginMessage = "Approve Mac Nerd in System Settings › General › Login Items."
         case .notFound where Bundle.main.bundleURL.pathExtension != "app":
-            launchAtLoginMessage = "Only available when running the bundled mac-stats.app."
+            launchAtLoginMessage = "Only available when running the bundled mac-nerd.app."
         default:
             launchAtLoginMessage = nil
         }

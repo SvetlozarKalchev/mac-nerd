@@ -1,6 +1,6 @@
 import AppKit
 import EventKit
-import MacStatsCore
+import MacNerdCore
 import Observation
 
 /// The clock shown in the menu bar and the state of the calendar panel. Events are read only

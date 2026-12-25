@@ -1,5 +1,5 @@
 import AppKit
-import MacStatsCore
+import MacNerdCore
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -488,8 +488,8 @@ struct PanelFooter: View {
             } else {
                 FooterButton(symbol: "network", help: "Network Settings") { actions.openNetworkSettings() }
             }
-            FooterButton(symbol: "gearshape", help: "mac-stats Settings…") { actions.openSettings() }
-            FooterButton(symbol: "power", help: "Quit mac-stats") { actions.quit() }
+            FooterButton(symbol: "gearshape", help: "Mac Nerd Settings…") { actions.openSettings() }
+            FooterButton(symbol: "power", help: "Quit Mac Nerd") { actions.quit() }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)

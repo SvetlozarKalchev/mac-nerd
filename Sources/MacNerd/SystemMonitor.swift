@@ -1,6 +1,6 @@
 import AppKit
 import Foundation
-import MacStatsCore
+import MacNerdCore
 import Observation
 
 struct CPUPoint: Sendable, Equatable {
@@ -143,7 +143,7 @@ final class SystemMonitor {
         if hasBattery {
             refreshBattery(details: true)
             PowerSourceNotifications.start()
-            batteryObserver = NotificationCenter.default.addObserver(forName: .macStatsPowerSourceChanged, object: nil, queue: .main) { [weak self] _ in
+            batteryObserver = NotificationCenter.default.addObserver(forName: .macNerdPowerSourceChanged, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.refreshBattery(details: self?.visiblePanel == .battery)
                     self?.onTick?()
@@ -384,7 +384,7 @@ enum PublicIPLookup {
         defer { session.finishTasksAndInvalidate() }
         do {
             var request = URLRequest(url: URL(string: "https://api.ipify.org")!)
-            request.setValue("mac-stats", forHTTPHeaderField: "User-Agent")
+            request.setValue("mac-nerd", forHTTPHeaderField: "User-Agent")
             let (data, response) = try await session.data(for: request)
             guard (response as? HTTPURLResponse)?.statusCode == 200,
                   let text = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),

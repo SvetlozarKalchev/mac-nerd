@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-/// mac-stats palette. Deliberately its own: a cool cyan/azure for user / download,
+/// Mac Nerd palette. Deliberately its own: a cool cyan/azure for user / download,
 /// a coral for system / upload, violet for compressed memory.
 enum Palette {
     static let user = NSColor(srgbRed: 0.24, green: 0.62, blue: 1.00, alpha: 1)       // azure

@@ -168,7 +168,7 @@ public enum BatteryReader {
 
 public extension Notification.Name {
     /// Posted on the main thread whenever IOKit reports a power source change.
-    static let macStatsPowerSourceChanged = Notification.Name("mac-stats.powerSourceChanged")
+    static let macNerdPowerSourceChanged = Notification.Name("mac-nerd.powerSourceChanged")
 }
 
 /// Wraps `IOPSNotificationCreateRunLoopSource` so battery changes show up instantly.
@@ -176,7 +176,7 @@ public enum PowerSourceNotifications {
     /// Adds the run-loop source to the main run loop. Call once from the main thread.
     public static func start() {
         let callback: IOPowerSourceCallbackType = { _ in
-            NotificationCenter.default.post(name: .macStatsPowerSourceChanged, object: nil)
+            NotificationCenter.default.post(name: .macNerdPowerSourceChanged, object: nil)
         }
         guard let source = IOPSNotificationCreateRunLoopSource(callback, nil)?.takeRetainedValue() else { return }
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode)

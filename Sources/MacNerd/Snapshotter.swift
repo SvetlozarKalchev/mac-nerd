@@ -1,8 +1,8 @@
 import AppKit
-import MacStatsCore
+import MacNerdCore
 import SwiftUI
 
-/// Debug aid: `MacStats --snapshot <dir>` renders each menu bar widget (light + dark) and each
+/// Debug aid: `MacNerd --snapshot <dir>` renders each menu bar widget (light + dark) and each
 /// panel to PNG files in `<dir>` and quits. It renders the real views off-screen, without status
 /// items; the clock and calendar use made-up events.
 @MainActor
@@ -55,7 +55,7 @@ enum Snapshotter {
         }
     }
 
-    /// `MacStats --snapshot-demo <dir>`: the dark menu bar widgets and every panel with made-up
+    /// `MacNerd --snapshot-demo <dir>`: the dark menu bar widgets and every panel with made-up
     /// data (see `DemoData`), for the screenshots in docs/. Off-screen, no status items.
     static func runDemo(into directory: URL, monitor: SystemMonitor, settings: AppSettings, actions: PanelActions) {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -175,7 +175,7 @@ enum Snapshotter {
         }
     }
 
-    /// Debug aid: `MacStats --snapshot-calendar <dir>` renders the clock and the calendar panel in
+    /// Debug aid: `MacNerd --snapshot-calendar <dir>` renders the clock and the calendar panel in
     /// its different states, with made-up events, and prints the panel sizes (all must be equal).
     static func runCalendar(into directory: URL, monitor: SystemMonitor, settings: AppSettings, actions: PanelActions) {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -215,7 +215,7 @@ enum Snapshotter {
         }
     }
 
-    /// Debug aid: `MacStats --snapshot-expanded <dir>` renders the memory and CPU panels
+    /// Debug aid: `MacNerd --snapshot-expanded <dir>` renders the memory and CPU panels
     /// off-screen (no window, no status items) with their first process group collapsed and
     /// expanded, writes PNGs to `<dir>` and quits.
     static func runExpanded(into directory: URL, monitor: SystemMonitor, settings: AppSettings, actions: PanelActions) {

@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import MacStatsCore
+@testable import MacNerdCore
 
 private func gregorian(firstWeekday: Int = 2, zone: String = "Europe/Berlin", locale: String = "en_GB") -> Calendar {
     var c = Calendar(identifier: .gregorian)

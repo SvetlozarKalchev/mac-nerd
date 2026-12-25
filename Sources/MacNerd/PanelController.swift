@@ -91,8 +91,8 @@ final class PanelController: NSObject {
         onVisibilityChange?(nil)
         // Free the window, its layer backing stores and the SwiftUI view tree (≈110 MB of
         // graphics memory while kept around). Re-creating them on the next open takes a few ms.
-        // (MACSTATS_KEEP_PANEL=1 keeps the old behaviour, for before/after measurements.)
-        guard ProcessInfo.processInfo.environment["MACSTATS_KEEP_PANEL"] == nil else { return }
+        // (MACNERD_KEEP_PANEL=1 keeps the old behaviour, for before/after measurements.)
+        guard ProcessInfo.processInfo.environment["MACNERD_KEEP_PANEL"] == nil else { return }
         hosting?.removeFromSuperview()
         hosting = nil
         panel.contentView = nil

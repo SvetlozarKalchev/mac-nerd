@@ -1,5 +1,5 @@
 import AppKit
-import MacStatsCore
+import MacNerdCore
 import SwiftUI
 
 /// Every area has a fixed height, so the panel has the same size for any month, any number of
@@ -410,10 +410,10 @@ private struct AccessMessage: View {
     private var message: String {
         switch access {
         case .granted: ""
-        case .notRequested: "mac-stats only reads your events to show them in this panel. It never changes them, and nothing leaves this Mac."
-        case .denied: "Turn on full access for mac-stats in System Settings › Privacy & Security › Calendars."
+        case .notRequested: "Mac Nerd only reads your events to show them in this panel. It never changes them, and nothing leaves this Mac."
+        case .denied: "Turn on full access for Mac Nerd in System Settings › Privacy & Security › Calendars."
         case .restricted: "A profile or Screen Time on this Mac doesn't allow apps to read calendars."
-        case .unavailable: "Events are only available in the bundled mac-stats.app."
+        case .unavailable: "Events are only available in the bundled mac-nerd.app."
         }
     }
 

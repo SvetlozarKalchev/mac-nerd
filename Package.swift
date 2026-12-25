@@ -2,19 +2,19 @@
 import PackageDescription
 
 let package = Package(
-    name: "mac-stats",
+    name: "mac-nerd",
     platforms: [.macOS(.v14)],
     products: [
-        .executable(name: "MacStats", targets: ["MacStats"]),
+        .executable(name: "MacNerd", targets: ["MacNerd"]),
     ],
     targets: [
         .target(
-            name: "MacStatsCore",
+            name: "MacNerdCore",
             linkerSettings: [.linkedFramework("SystemConfiguration"), .linkedFramework("IOKit")]
         ),
         .executableTarget(
-            name: "MacStats",
-            dependencies: ["MacStatsCore"],
+            name: "MacNerd",
+            dependencies: ["MacNerdCore"],
             linkerSettings: [
                 .linkedFramework("AppKit"),
                 .linkedFramework("EventKit"),
@@ -23,8 +23,8 @@ let package = Package(
             ]
         ),
         .testTarget(
-            name: "MacStatsCoreTests",
-            dependencies: ["MacStatsCore"]
+            name: "MacNerdCoreTests",
+            dependencies: ["MacNerdCore"]
         ),
     ]
 )

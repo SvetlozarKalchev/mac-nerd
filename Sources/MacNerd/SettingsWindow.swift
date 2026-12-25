@@ -1,5 +1,5 @@
 import AppKit
-import MacStatsCore
+import MacNerdCore
 import SwiftUI
 
 struct SettingsView: View {
@@ -74,7 +74,7 @@ final class SettingsWindowController {
             let hosting = NSHostingController(rootView: SettingsView(settings: settings, hasGPU: hasGPU))
             hosting.sizingOptions = [.preferredContentSize]
             let window = NSWindow(contentViewController: hosting)
-            window.title = "mac-stats Settings"
+            window.title = "Mac Nerd Settings"
             window.styleMask = [.titled, .closable]
             window.isReleasedWhenClosed = false
             window.center()

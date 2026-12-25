@@ -56,7 +56,7 @@ public final class NetworkSampler {
     private let store: SCDynamicStore?
 
     public init() {
-        store = SCDynamicStoreCreate(nil, "mac-stats" as CFString, nil, nil)
+        store = SCDynamicStoreCreate(nil, "mac-nerd" as CFString, nil, nil)
     }
 
     private var cachedInterfaces: [NetworkInterfaceInfo] = []

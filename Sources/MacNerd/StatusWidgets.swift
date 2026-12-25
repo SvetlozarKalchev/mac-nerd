@@ -1,5 +1,5 @@
 import AppKit
-import MacStatsCore
+import MacNerdCore
 
 enum WidgetKind: String, CaseIterable, Identifiable, Sendable {
     case cpu, gpu, memory, network, battery, calendar
@@ -15,7 +15,7 @@ enum WidgetKind: String, CaseIterable, Identifiable, Sendable {
         }
     }
     /// Stable autosave name: macOS persists the ⌘-drag position of the item under this key.
-    var autosaveName: String { "mac-stats.\(rawValue)" }
+    var autosaveName: String { "mac-nerd.\(rawValue)" }
 }
 
 /// Base class for the compact menu bar drawings. Draws with the button's effective appearance

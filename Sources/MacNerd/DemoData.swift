@@ -1,5 +1,5 @@
 import Foundation
-import MacStatsCore
+import MacNerdCore
 
 /// Made-up values for `--snapshot-demo` (the screenshots in docs/). Nothing here comes from the
 /// Mac that renders them; IP addresses are from the documentation ranges (RFC 5737).

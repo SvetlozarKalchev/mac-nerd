@@ -1,11 +1,11 @@
-# mac-stats
+# Mac Nerd
 
 A small, native macOS menu bar system monitor for CPU, GPU, memory, network, battery, and a clock with a calendar. Built with Swift 6, AppKit, and SwiftUI—no third-party dependencies, no private frameworks, no root, and no Dock icon.
 
 Each metric lives as its own menu bar widget and opens a compact dark panel on click. Some GPU and Neural Engine figures come from undocumented IORegistry keys, and process details use macOS's built-in `/usr/bin/nettop`, `/bin/ps`, and `/usr/bin/top`.
 
 <p align="center">
-  <img src="docs/screenshots/hero.png" alt="mac-stats menu bar strip above the CPU, memory, network, and calendar panels" width="880">
+  <img src="docs/screenshots/hero.png" alt="Mac Nerd menu bar strip above the CPU, memory, network, and calendar panels" width="880">
 </p>
 
 *All screenshots show dark appearance with sample data.*
@@ -15,7 +15,7 @@ Each metric lives as its own menu bar widget and opens a compact dark panel on c
 Each widget is a separate menu bar item: show or hide any of them in Settings, and **Command-drag** to reorder them right in the menu bar.
 
 <p align="center">
-  <img src="docs/screenshots/menubar.png" alt="All six mac-stats menu bar widgets side by side: CPU, GPU, memory, network, battery, and clock" width="640">
+  <img src="docs/screenshots/menubar.png" alt="All six Mac Nerd menu bar widgets side by side: CPU, GPU, memory, network, battery, and clock" width="640">
 </p>
 
 - **CPU** — one bar per logical core, user/system stacked, grouped by performance level.
@@ -27,7 +27,7 @@ Each widget is a separate menu bar item: show or hide any of them in Settings, a
 
 ## Panels
 
-Click a widget to open its panel. Click again, click anywhere else, or press `Esc` to close it. Every panel shares the same footer with shortcuts to **Activity Monitor**, a context button (**Network settings**, **Battery settings**, or **Calendar**), **mac-stats Settings**, and **Quit**.
+Click a widget to open its panel. Click again, click anywhere else, or press `Esc` to close it. Every panel shares the same footer with shortcuts to **Activity Monitor**, a context button (**Network settings**, **Battery settings**, or **Calendar**), **Mac Nerd Settings**, and **Quit**.
 
 ### CPU
 
@@ -108,23 +108,23 @@ Expensive sampling (process lists, `ps`, `top`, and `nettop`) runs only while a 
 There is no prebuilt download—build the app from source:
 
 ```sh
-git clone https://github.com/SvetlozarKalchev/mac-stats.git
-cd mac-stats
-scripts/build-app.sh          # release build -> build/mac-stats.app (ad-hoc signed)
+git clone https://github.com/SvetlozarKalchev/mac-nerd.git
+cd mac-nerd
+scripts/build-app.sh          # release build -> build/mac-nerd.app (ad-hoc signed)
 scripts/build-app.sh --run    # build, quit any running copy, and launch the new one
-open build/mac-stats.app
+open build/mac-nerd.app
 ```
 
 - **Quit**: click the power button at the bottom of any panel.
-- **Open Settings**: launch `mac-stats.app` again while it is running, or click the Settings icon in any panel footer.
+- **Open Settings**: launch `mac-nerd.app` again while it is running, or click the Settings icon in any panel footer.
 
 ### Gatekeeper
 
-`mac-stats` is ad-hoc signed and not notarized. A copy you build yourself normally opens without a warning. If you open a copy downloaded from someone else, macOS quarantines and blocks it. This is general macOS behaviour, not tested with this project; to allow it, go to **System Settings → Privacy & Security → Open Anyway**. On macOS 14, **right-click → Open** also works.
+Mac Nerd is ad-hoc signed and not notarized. A copy you build yourself normally opens without a warning. If you open a copy downloaded from someone else, macOS quarantines and blocks it. This is general macOS behaviour, not tested with this project; to allow it, go to **System Settings → Privacy & Security → Open Anyway**. On macOS 14, **right-click → Open** also works.
 
 ## Privacy
 
-- **One optional internet request**: public IP lookup sends an HTTPS `GET` to `https://api.ipify.org` using an ephemeral session (no cookies, no cache, `User-Agent: mac-stats`). It runs only when you click **Look up**, or—if you enable **Look up public IP automatically** (off by default)—at most every 5 minutes while the Network panel is open. The service necessarily sees your IP address.
+- **One optional internet request**: public IP lookup sends an HTTPS `GET` to `https://api.ipify.org` using an ephemeral session (no cookies, no cache, `User-Agent: mac-nerd`). It runs only when you click **Look up**, or—if you enable **Look up public IP automatically** (off by default)—at most every 5 minutes while the Network panel is open. The service necessarily sees your IP address.
 - **No telemetry, analytics, or update checks.**
 - **Calendar data stays local**: events are read only while the Calendar panel is open, kept in memory, and never written or sent anywhere.
 - **External links**: **Join** and footer buttons open other apps or your browser, which make their own connections.
@@ -147,7 +147,7 @@ open build/mac-stats.app
 - `nettop` process names can be truncated (~15 characters) when a process cannot be matched to a path.
 - A single sampling interval with more than 4 GiB of traffic will be under-counted.
 - All calendars are shown, including ones hidden in the Calendar app.
-- Ad-hoc signed, not notarized, no prebuilt release, no app icon, bundle ID `local.mac-stats`.
+- Ad-hoc signed, not notarized, no prebuilt release, no app icon, bundle ID `local.mac-nerd`.
 - Version `0.1.0`.
 
 ## Development
@@ -163,14 +163,14 @@ swift test
 
 Data sources, definitions and design notes are in [docs/TECHNICAL.md](docs/TECHNICAL.md).
 
-Run the built binary (`.build/debug/MacStats`) with any of these flags:
+Run the built binary (`.build/debug/MacNerd`) with any of these flags:
 
 - `--dump [seconds]` — print collected metrics.
 - `--snapshot DIR` — render panel snapshots using real values from the current Mac.
 - `--snapshot-calendar DIR` — render calendar snapshots using made-up events.
-- `--snapshot-demo DIR` — render all screenshots with made-up data (for example: `.build/debug/MacStats --snapshot-demo docs/screenshots`).
+- `--snapshot-demo DIR` — render all screenshots with made-up data (for example: `.build/debug/MacNerd --snapshot-demo docs/screenshots`).
 - `--open-panel KIND` — launch straight into a specific panel.
 
 ## License
 
-mac-stats is source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE.md): you may use, change and share it for noncommercial purposes. **Commercial use needs a separate paid licence**. To arrange one, contact [@SvetlozarKalchev](https://github.com/SvetlozarKalchev).
+Mac Nerd is source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE.md): you may use, change and share it for noncommercial purposes. **Commercial use needs a separate paid licence**. To arrange one, contact [@SvetlozarKalchev](https://github.com/SvetlozarKalchev).

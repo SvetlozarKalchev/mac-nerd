@@ -1,5 +1,5 @@
 import AppKit
-import MacStatsCore
+import MacNerdCore
 import SwiftUI
 
 /// Rows in the CPU / GPU / memory process lists.

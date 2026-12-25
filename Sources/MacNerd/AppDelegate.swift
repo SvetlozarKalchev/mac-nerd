@@ -61,11 +61,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         monitor.start()
         statusItems.sync()
 
-        if ProcessInfo.processInfo.environment["MACSTATS_DEBUG"] != nil {
+        if ProcessInfo.processInfo.environment["MACNERD_DEBUG"] != nil {
             // Debug: log how often each widget actually redraws.
             Task { @MainActor [weak self] in
                 while true {
-                    try? await Task.sleep(for: .seconds(Double(ProcessInfo.processInfo.environment["MACSTATS_DEBUG"] ?? "") ?? 60))
+                    try? await Task.sleep(for: .seconds(Double(ProcessInfo.processInfo.environment["MACNERD_DEBUG"] ?? "") ?? 60))
                     guard let self else { return }
                     let counts = self.statusItems.drawCounts.map { "\($0.key.rawValue)=\($0.value.draws)/\($0.value.changes)" }.sorted().joined(separator: " ")
                     print("draws (cumulative): \(counts)"); fflush(stdout)

@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import MacStatsCore
+@testable import MacNerdCore
 
 @Suite struct FormattingTests {
     @Test func rates() {
@@ -302,7 +302,7 @@ import Testing
     }
 
     @Test func displayNameFromInfoPlist() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mac-stats-test-\(UUID().uuidString)/Visual Studio Code.app/Contents")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mac-nerd-test-\(UUID().uuidString)/Visual Studio Code.app/Contents")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let plist: [String: Any] = ["CFBundleName": "Code", "CFBundleIdentifier": "test.code"]
         try (try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)).write(to: dir.appendingPathComponent("Info.plist"))

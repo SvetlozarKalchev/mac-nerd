@@ -1,5 +1,5 @@
 import AppKit
-import MacStatsCore
+import MacNerdCore
 
 /// Owns one `NSStatusItem` per enabled widget and keeps their drawings up to date.
 @MainActor
@@ -49,7 +49,7 @@ final class StatusItemController: NSObject {
     /// next created. Detach the name first, so a widget that is turned off and on again comes
     /// back where it was.
     private func remove(_ item: NSStatusItem) {
-        item.autosaveName = "mac-stats.removed"
+        item.autosaveName = "mac-nerd.removed"
         NSStatusBar.system.removeStatusItem(item)
     }
 
@@ -72,7 +72,7 @@ final class StatusItemController: NSObject {
             button.target = self
             button.action = #selector(clicked(_:))
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
-            button.setAccessibilityLabel("mac-stats \(kind.title)")
+            button.setAccessibilityLabel("Mac Nerd \(kind.title)")
             button.toolTip = nil
             view.frame = button.bounds
             view.autoresizingMask = [.width, .height]

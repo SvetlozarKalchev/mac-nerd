@@ -5,15 +5,15 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleExecutable</key>
-    <string>mac-stats</string>
+    <string>mac-nerd</string>
     <key>CFBundleIdentifier</key>
-    <string>local.mac-stats</string>
+    <string>local.mac-nerd</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>mac-stats</string>
+    <string>Mac Nerd</string>
     <key>CFBundleDisplayName</key>
-    <string>mac-stats</string>
+    <string>Mac Nerd</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -27,10 +27,10 @@
     <key>LSApplicationCategoryType</key>
     <string>public.app-category.utilities</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
-    <string>mac-stats shows your upcoming events in its calendar panel. It only reads them; nothing is changed or sent anywhere.</string>
+    <string>Mac Nerd shows your upcoming events in its calendar panel. It only reads them; nothing is changed or sent anywhere.</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSHumanReadableCopyright</key>
-    <string>mac-stats</string>
+    <string>Mac Nerd</string>
 </dict>
 </plist>

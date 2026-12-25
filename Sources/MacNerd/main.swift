@@ -1,7 +1,7 @@
 import AppKit
-import MacStatsCore
+import MacNerdCore
 
-/// `MacStats --dump [seconds]` prints sampled values to stdout (for checking the data layer
+/// `MacNerd --dump [seconds]` prints sampled values to stdout (for checking the data layer
 /// against `top`, `vm_stat`, `netstat -ib`) and exits without touching the menu bar.
 func runDump(seconds: Int) async {
     let cpu = CPUSampler()

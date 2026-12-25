@@ -1,4 +1,4 @@
-# mac-stats: technical notes
+# Mac Nerd: technical notes
 
 A small, native macOS menu bar system monitor: CPU, GPU, memory, network, battery, and a clock with
 your calendar at a glance, with a rich dark panel for each when you click it. Swift 6 + AppKit + SwiftUI, no private frameworks, no
@@ -9,9 +9,9 @@ dependencies.
 Requirements: macOS 14+ (developed on macOS 26), Xcode / Swift 6 toolchain.
 
 ```sh
-scripts/build-app.sh          # release build -> build/mac-stats.app (ad-hoc signed)
-scripts/build-app.sh --run    # build, quit a running mac-stats, launch the new one
-open build/mac-stats.app      # launch
+scripts/build-app.sh          # release build -> build/mac-nerd.app (ad-hoc signed)
+scripts/build-app.sh --run    # build, quit a running Mac Nerd, launch the new one
+open build/mac-nerd.app       # launch
 ```
 
 The app is an agent (`LSUIElement`): no Dock icon, it lives only in the menu bar. Quit it from the
@@ -22,11 +22,11 @@ Other useful commands:
 ```sh
 swift build                               # debug build
 swift test                                # unit + sampler sanity tests
-.build/debug/MacStats --dump 3            # print 3 s of sampled values (compare with top / vm_stat / netstat -ib)
-.build/debug/MacStats --snapshot DIR      # render widgets (light + dark) and panels to PNGs off-screen, then quit
-.build/debug/MacStats --snapshot-calendar DIR  # only the clock and every state of the calendar panel, with made-up events
-.build/debug/MacStats --open-panel cpu    # open a panel on launch and log its frame
-MACSTATS_DEBUG=1 …                        # log how often each widget redraws
+.build/debug/MacNerd --dump 3             # print 3 s of sampled values (compare with top / vm_stat / netstat -ib)
+.build/debug/MacNerd --snapshot DIR       # render widgets (light + dark) and panels to PNGs off-screen, then quit
+.build/debug/MacNerd --snapshot-calendar DIR  # only the clock and every state of the calendar panel, with made-up events
+.build/debug/MacNerd --open-panel cpu     # open a panel on launch and log its frame
+MACNERD_DEBUG=1 …                         # log how often each widget redraws
 ```
 
 ## What it shows
@@ -64,7 +64,7 @@ Panels (click a widget; click it again, click elsewhere or press Esc to close):
   the month and a Today button; the next event with a countdown and a Join button for online
   meetings; and the events of the next 14 days. Click a day to list its events instead, click it
   again (or ×) to go back. Without calendar access the month view still works (see "Calendar" below).
-- Footer: Activity Monitor, Network settings (Battery settings in the battery panel, the Calendar app in the calendar panel), mac-stats Settings, Quit.
+- Footer: Activity Monitor, Network settings (Battery settings in the battery panel, the Calendar app in the calendar panel), Mac Nerd Settings, Quit.
 - Lists have a fixed height, so a panel does not resize while entries come and go.
 
 Settings: show/hide each widget (the Battery toggle is disabled on Macs without a battery), GPU percentage on/off, update interval (0.5–5 s), group helper processes
@@ -131,7 +131,7 @@ no driver publishes statistics.
   time elapsed: an exact average, and the sum of the process list (capped at 100 %).
 - **Renderer / Tiler** are the driver's own `Renderer` / `Tiler Utilization %`. They are not time
   averages: after a short burst they stay high (a GPU busy 40 % of the time can read 90 %), so they
-  can exceed the utilization. They also read 0 right after another program has read them; mac-stats
+  can exceed the utilization. They also read 0 right after another program has read them; Mac Nerd
   then keeps the previous values. The driver's `Device Utilization %` behaves the same way and is
   used only if the driver doesn't report per-process time.
 - The GPU is read every tick while the CPU or GPU panel is open, otherwise every 5 s for the menu bar
@@ -182,7 +182,7 @@ only in `--dump`). **Condition** comes from IOPS `BatteryHealthCondition` (empty
 registry's `PermanentFailureStatus`; the IOPS `BatteryHealth` string is ignored when the condition
 key exists, because on Apple silicon it can read "Check Battery" for a healthy battery.
 Temperature is the registry `Temperature` (hundredths of °C). macOS's own battery icon is left
-alone; hide it in System Settings › Control Center if you prefer mac-stats' widget.
+alone; hide it in System Settings › Control Center if you prefer Mac Nerd's widget.
 
 Overhead (measured on an M5 Pro, 1 s interval, ~1.2 % of one core idle):
 - Ticks are aligned to wall-clock multiples of the interval with 10 % timer tolerance.
@@ -203,7 +203,7 @@ Overhead (measured on an M5 Pro, 1 s interval, ~1.2 % of one core idle):
 
 ## Privacy
 
-mac-stats makes no network requests unless you ask for your public IP: either click **Look up**
+Mac Nerd makes no network requests unless you ask for your public IP: either click **Look up**
 in the network panel, or enable "Look up public IP automatically" (off by default). It then sends a
 plain HTTPS GET to `https://api.ipify.org` (ephemeral session: no cookies, no cache, no
 identifying data) at most every 5 minutes while the network panel is open.
@@ -216,18 +216,18 @@ meeting link in your browser or the meeting app; nothing is opened without a cli
 
 ```
 Package.swift
-Sources/MacStatsCore/     samplers + formatting (no UI): CPU, GPU, Memory, Network, Process, NetTop,
+Sources/MacNerdCore/      samplers + formatting (no UI): CPU, GPU, Memory, Network, Process, NetTop,
                           and the calendar logic: month grid, agenda, countdown, meeting links
-Sources/MacStats/         app: AppDelegate, SystemMonitor, status item widgets, panels, settings,
+Sources/MacNerd/          app: AppDelegate, SystemMonitor, status item widgets, panels, settings,
                           debug modes (--dump / --snapshot / --snapshot-calendar / --open-panel)
-Tests/MacStatsCoreTests/  unit + sanity tests (swift-testing)
+Tests/MacNerdCoreTests/   unit + sanity tests (swift-testing)
 Resources/Info.plist      bundle metadata (LSUIElement)
-scripts/build-app.sh      builds and ad-hoc signs build/mac-stats.app
+scripts/build-app.sh      builds and ad-hoc signs build/mac-nerd.app
 ```
 
 ## Known limitations
 
-- Unprivileged processes get interface byte counters truncated to 32 bits by the kernel; mac-stats
+- Unprivileged processes get interface byte counters truncated to 32 bits by the kernel; Mac Nerd
   handles the wrap-around, but a single interval with > 4 GiB of traffic would be under-counted.
 - `kernel_task` is not listed (its usage is not readable without privileges).
 - `nettop` names are truncated to ~15 characters when the process can't be matched to a path.

@@ -17,6 +17,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Snapshotter.runExpanded(into: URL(fileURLWithPath: CommandLine.arguments[i + 1]), monitor: monitor, settings: settings, actions: actions)
             return
         }
+        if let i = CommandLine.arguments.firstIndex(of: "--snapshot-demo"), CommandLine.arguments.count > i + 1 {
+            // Off-screen only, made-up data everywhere: nothing about this Mac is sampled.
+            let demo = SystemMonitor(settings: settings, demo: .sample())
+            Snapshotter.runDemo(into: URL(fileURLWithPath: CommandLine.arguments[i + 1]), monitor: demo, settings: settings, actions: actions)
+            return
+        }
         if let i = CommandLine.arguments.firstIndex(of: "--snapshot-calendar"), CommandLine.arguments.count > i + 1 {
             // Off-screen only, with made-up events: never reads the calendar.
             Snapshotter.runCalendar(into: URL(fileURLWithPath: CommandLine.arguments[i + 1]), monitor: monitor, settings: settings, actions: actions)

@@ -32,7 +32,7 @@ struct SettingsView: View {
             Section("Panels") {
                 Toggle("Group helper processes by app", isOn: $settings.groupProcessesByApp)
                 Toggle("Show network traffic per process", isOn: $settings.showNetworkProcesses)
-                Text("Per-process traffic runs /usr/bin/nettop once a second, only while the network panel is open.")
+                Text("Per-process traffic runs /usr/bin/nettop every 2 seconds, only while the network panel is open.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Privacy") {

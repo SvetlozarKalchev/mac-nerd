@@ -11,6 +11,11 @@ public struct NetworkInterfaceInfo: Sendable, Equatable, Identifiable {
     public var ipv4: String?
     public var ipv6: String?
 
+    public init(bsdName: String, displayName: String, kind: Kind, isConnected: Bool, ipv4: String? = nil, ipv6: String? = nil) {
+        self.bsdName = bsdName; self.displayName = displayName; self.kind = kind
+        self.isConnected = isConnected; self.ipv4 = ipv4; self.ipv6 = ipv6
+    }
+
     public enum Kind: String, Sendable {
         case wifi, ethernet, bridge, cellular, vpn, other
     }

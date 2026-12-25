@@ -50,7 +50,7 @@ final class SystemMonitor {
     /// nil if no GPU driver publishes statistics.
     let gpuInfo: GPUInfo?
     /// Read at launch, then only while the GPU panel is open.
-    private(set) var neuralEngine = NeuralEngineInfo.read()
+    private(set) var neuralEngine: NeuralEngineInfo?
     private(set) var uptime: Double = 0
     private(set) var processes: ProcessSnapshot = .empty
     private(set) var traffic: [TrafficRow] = []
@@ -58,11 +58,11 @@ final class SystemMonitor {
     private(set) var publicIP: PublicIPState = .hidden
     /// nil on Macs without a battery.
     private(set) var battery: BatteryInfo?
-    let hasBattery = BatteryReader.hasBattery
+    let hasBattery: Bool
 
-    let chipName = SystemInfo.chipName
+    let chipName: String
     /// Core clusters (perf levels), highest-performing first, with their CPU indices.
-    let topology = CPUTopology.current()
+    let topology: CPUTopology
 
     /// Which panel is currently on screen (drives the expensive samplers).
     var visiblePanel: WidgetKind? {
@@ -72,6 +72,8 @@ final class SystemMonitor {
     @ObservationIgnored var onTick: (() -> Void)?
 
     @ObservationIgnored private let settings: AppSettings
+    /// Set for `--snapshot-demo`: shows made-up values and never samples this Mac.
+    @ObservationIgnored private let isDemo: Bool
     @ObservationIgnored private let cpuSampler = CPUSampler()
     @ObservationIgnored private let gpuSampler: GPUSampler?
     @ObservationIgnored private let memorySampler = MemorySampler()
@@ -88,10 +90,41 @@ final class SystemMonitor {
     @ObservationIgnored private var batteryReadAt: Date = .distantPast
     @ObservationIgnored private var batteryObserver: NSObjectProtocol?
 
-    init(settings: AppSettings) {
+    init(settings: AppSettings, demo: DemoData? = nil) {
         self.settings = settings
-        gpuSampler = GPUSampler()
-        gpuInfo = gpuSampler?.info
+        isDemo = demo != nil
+        if let demo {
+            gpuSampler = nil
+            gpuInfo = demo.gpuInfo
+            neuralEngine = demo.neuralEngine
+            hasBattery = true
+            chipName = demo.chipName
+            topology = demo.topology
+            apply(demo)
+        } else {
+            gpuSampler = GPUSampler()
+            gpuInfo = gpuSampler?.info
+            neuralEngine = NeuralEngineInfo.read()
+            hasBattery = BatteryReader.hasBattery
+            chipName = SystemInfo.chipName
+            topology = CPUTopology.current()
+        }
+    }
+
+    private func apply(_ demo: DemoData) {
+        for c in demo.cpuHistory { cpuHistory.append(c) }
+        cpu = demo.cpu
+        for l in demo.loadHistory { loadHistory.append(l) }
+        load = demo.loadHistory.last ?? .zero
+        for value in demo.gpuHistory { gpuHistory.tick(); gpuHistory.record(value) }
+        gpu = demo.gpu
+        memory = demo.memory
+        for n in demo.netHistory { netHistory.append(n) }
+        network = demo.network
+        uptime = demo.uptime
+        processes = demo.processes
+        traffic = demo.traffic
+        battery = demo.battery
     }
 
     /// Whether this Mac has the hardware a widget needs.
@@ -104,7 +137,7 @@ final class SystemMonitor {
     }
 
     func start() {
-        guard tickTask == nil else { return }
+        guard !isDemo, tickTask == nil else { return }
         _ = cpuSampler.sample() // prime deltas
         _ = networkSampler.sample()
         if hasBattery {
@@ -239,6 +272,7 @@ final class SystemMonitor {
         processTask?.cancel(); processTask = nil
         trafficTask?.cancel(); trafficTask = nil
 
+        guard !isDemo else { return }
         // The calendar panel shows nothing that is sampled here.
         guard let panel = visiblePanel, panel != .calendar else { return }
         if gpuPanelOpen { gpuShown() }

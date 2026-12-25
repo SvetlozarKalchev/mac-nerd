@@ -55,6 +55,102 @@ enum Snapshotter {
         }
     }
 
+    /// `MacStats --snapshot-demo <dir>`: the dark menu bar widgets and every panel with made-up
+    /// data (see `DemoData`), for the screenshots in docs/. Off-screen, no status items.
+    static func runDemo(into directory: URL, monitor: SystemMonitor, settings: AppSettings, actions: PanelActions) {
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        Task { @MainActor in
+            var sample = CalendarSamples.week()
+            sample.locale = Locale(identifier: "en_US")
+            let calendar = CalendarModel(sample: sample)
+
+            let cpu = CPUWidgetView()
+            cpu.groups = CoreLayout.groups(topology: monitor.topology, coreCount: monitor.cpu.cores.count)
+            cpu.cores = monitor.cpu.cores
+            let gpu = GPUWidgetView()
+            gpu.showsPercent = true
+            gpu.utilization = monitor.gpu.utilization
+            let memory = MemoryWidgetView()
+            memory.sample = monitor.memory
+            let network = NetworkWidgetView()
+            network.setRates(up: monitor.network.uploadRate, down: monitor.network.downloadRate)
+            let battery = BatteryWidgetView()
+            battery.info = monitor.battery
+            let clock = ClockWidgetView()
+            clock.show(calendar.clockText, format: calendar.format)
+            let menuBar = composeMenuBar([cpu, gpu, memory, network, battery, clock])
+            save(menuBar, to: directory.appendingPathComponent("menubar.png"))
+
+            var panels: [String: NSBitmapImageRep] = [:]
+            calendar.isPanelOpen = true
+            for kind in WidgetKind.allCases {
+                actions.expandedProcessGroups = []
+                let view = makeView(kind, monitor: monitor, settings: settings, calendar: calendar, actions: actions)
+                let url = directory.appendingPathComponent("panel-\(kind.rawValue).png")
+                _ = await capture(view, to: url)
+                panels[kind.rawValue] = NSBitmapImageRep(data: (try? Data(contentsOf: url)) ?? Data())
+                if kind == .memory, let group = monitor.processes.byMemory.first(where: { $0.processCount > 1 }) {
+                    actions.toggleProcessGroup(group.id)
+                    _ = await capture(view, to: directory.appendingPathComponent("panel-memory-expanded.png"))
+                }
+                view.window?.orderOut(nil)
+                view.window?.close()
+            }
+            let heroPanels = ["cpu", "memory", "network", "calendar"].compactMap { panels[$0] }
+            save(composeHero(menuBar: menuBar, panels: heroPanels), to: directory.appendingPathComponent("hero.png"))
+            NSApp.terminate(nil)
+        }
+    }
+
+    /// The widgets side by side on a dark strip, rendered at 4x.
+    private static func composeMenuBar(_ views: [StatusWidgetView]) -> NSBitmapImageRep {
+        let gap: CGFloat = 10, height: CGFloat = 32
+        let width = views.reduce(gap) { $0 + $1.preferredWidth + gap }
+        let container = NSView(frame: NSRect(x: 0, y: 0, width: width, height: height))
+        container.wantsLayer = true
+        container.layer?.backgroundColor = NSColor(white: 0.12, alpha: 1).cgColor
+        container.appearance = NSAppearance(named: .darkAqua)
+        var x = gap
+        for view in views {
+            view.appearance = container.appearance
+            view.frame = NSRect(x: x, y: (height - 24) / 2, width: view.preferredWidth, height: 24)
+            container.addSubview(view)
+            x += view.preferredWidth + gap
+        }
+        return bitmap(of: container, scale: 4)!
+    }
+
+    /// The menu bar strip above a row of panels, top-aligned.
+    private static func composeHero(menuBar: NSBitmapImageRep, panels: [NSBitmapImageRep]) -> NSBitmapImageRep {
+        let margin = 48, gap = 32
+        let width = panels.reduce(2 * margin + gap * max(0, panels.count - 1)) { $0 + $1.pixelsWide }
+        let tallest = panels.map(\.pixelsHigh).max() ?? 0
+        let barHeight = menuBar.pixelsHigh * 3 / 4
+        let barWidth = menuBar.pixelsWide * 3 / 4
+        let height = 2 * margin + barHeight + gap + tallest
+        let rep = emptyBitmap(width: width, height: height)!
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        NSColor(srgbRed: 0.05, green: 0.07, blue: 0.11, alpha: 1).setFill()
+        NSRect(x: 0, y: 0, width: width, height: height).fill()
+        func draw(_ image: NSBitmapImageRep, _ rect: NSRect, radius: CGFloat) {
+            NSGraphicsContext.saveGraphicsState()
+            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).addClip()
+            image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true,
+                       hints: [.interpolation: NSImageInterpolation.high.rawValue])
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        draw(menuBar, NSRect(x: (width - barWidth) / 2, y: height - margin - barHeight, width: barWidth, height: barHeight), radius: 16)
+        var x = margin
+        for panel in panels {
+            let top = height - margin - barHeight - gap
+            draw(panel, NSRect(x: x, y: top - panel.pixelsHigh, width: panel.pixelsWide, height: panel.pixelsHigh), radius: 24)
+            x += panel.pixelsWide + gap
+        }
+        NSGraphicsContext.restoreGraphicsState()
+        return rep
+    }
+
     private static func writeWidget(_ view: StatusWidgetView, name: String, into directory: URL) {
         view.frame = NSRect(x: 0, y: 0, width: view.preferredWidth, height: 24)
         for (appearanceName, bg) in [(NSAppearance.Name.darkAqua, NSColor(white: 0.12, alpha: 1)), (.aqua, NSColor(white: 0.93, alpha: 1))] {
@@ -196,12 +292,25 @@ enum Snapshotter {
     }
 
     private static func write(_ view: NSView, to url: URL, scale: CGFloat) {
+        guard let rep = bitmap(of: view, scale: scale) else { return }
+        save(rep, to: url)
+    }
+
+    private static func bitmap(of view: NSView, scale: CGFloat) -> NSBitmapImageRep? {
         let size = view.bounds.size
-        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width * scale), pixelsHigh: Int(size.height * scale),
-                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
-                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return }
+        guard let rep = emptyBitmap(width: Int(size.width * scale), height: Int(size.height * scale)) else { return nil }
         rep.size = size
         view.cacheDisplay(in: view.bounds, to: rep)
+        return rep
+    }
+
+    private static func emptyBitmap(width: Int, height: Int) -> NSBitmapImageRep? {
+        NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
+                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+    }
+
+    private static func save(_ rep: NSBitmapImageRep, to url: URL) {
         try? rep.representation(using: .png, properties: [:])?.write(to: url)
     }
 }

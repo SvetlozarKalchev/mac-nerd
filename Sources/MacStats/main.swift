@@ -75,6 +75,11 @@ if let index = arguments.firstIndex(of: "--dump") {
     exit(0)
 }
 
+// Screenshots look the same on every Mac, whatever its region settings are.
+if arguments.contains("--snapshot-demo") {
+    UserDefaults.standard.setVolatileDomain(["AppleLocale": "en_US", "AppleLanguages": ["en"]], forName: UserDefaults.argumentDomain)
+}
+
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate

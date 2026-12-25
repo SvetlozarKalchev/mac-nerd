@@ -23,6 +23,14 @@ public struct ProcessEntry: Sendable, Identifiable, Equatable {
     /// The individual processes of a group (same sample, unsorted); empty for single-process rows.
     /// Only filled for the entries in a snapshot's lists.
     public var members: [ProcessMember] = []
+
+    public init(id: String, name: String, pid: pid_t, cpu: Double, memory: UInt64, bundlePath: String?,
+                executablePath: String?, processCount: Int, power: Double = 0, gpu: Double = 0,
+                members: [ProcessMember] = []) {
+        self.id = id; self.name = name; self.pid = pid; self.cpu = cpu; self.memory = memory
+        self.bundlePath = bundlePath; self.executablePath = executablePath; self.processCount = processCount
+        self.power = power; self.gpu = gpu; self.members = members
+    }
 }
 
 /// One process inside a grouped `ProcessEntry`.
@@ -90,6 +98,13 @@ public struct ProcessSnapshot: Sendable, Equatable {
     /// False if the GPU driver doesn't report per-process use.
     public var gpuSupported = true
     public var processCount: Int
+
+    public init(byCPU: [ProcessEntry], byMemory: [ProcessEntry], byEnergy: [ProcessEntry] = [],
+                byGPU: [ProcessEntry]? = nil, gpuSupported: Bool = true, processCount: Int) {
+        self.byCPU = byCPU; self.byMemory = byMemory; self.byEnergy = byEnergy
+        self.byGPU = byGPU; self.gpuSupported = gpuSupported; self.processCount = processCount
+    }
+
     public static let empty = ProcessSnapshot(byCPU: [], byMemory: [], processCount: 0)
     /// Threshold for "Apps using significant energy" (watts).
     public static let significantPower = 0.1

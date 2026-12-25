@@ -97,6 +97,14 @@ Open Settings from any panel's footer, or launch the app again while it is alrea
 
 Expensive sampling (process lists, `ps`, `top`, and `nettop`) runs only while a panel that needs it is open. With all panels closed, the GPU is read every 5 seconds, and widgets redraw only when their displayed values change.
 
+## Download
+
+For Apple silicon Macs with macOS 14 or later:
+
+1. Get [Mac-Nerd-0.1.0.zip](https://github.com/SvetlozarKalchev/mac-nerd/releases/latest/download/Mac-Nerd-0.1.0.zip) and unzip it.
+2. Drag `mac-nerd.app` into **Applications** and open it. macOS will block it the first time, because it isn't notarized.
+3. Go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**.
+
 ## Requirements
 
 - **macOS 14 or later** (declared in `Package.swift` and `Info.plist`). Developed on macOS 26; macOS 14 and 15 are not verified.
@@ -105,7 +113,7 @@ Expensive sampling (process lists, `ps`, `top`, and `nettop`) runs only while a 
 
 ## Build and run
 
-There is no prebuilt download—build the app from source:
+To build it yourself (or see [Download](#download) for a ready-made app):
 
 ```sh
 git clone https://github.com/SvetlozarKalchev/mac-nerd.git
@@ -147,7 +155,7 @@ Mac Nerd is ad-hoc signed and not notarized. A copy you build yourself normally 
 - `nettop` process names can be truncated (~15 characters) when a process cannot be matched to a path.
 - A single sampling interval with more than 4 GiB of traffic will be under-counted.
 - All calendars are shown, including ones hidden in the Calendar app.
-- Ad-hoc signed, not notarized, no prebuilt release, no app icon, bundle ID `local.mac-nerd`.
+- Ad-hoc signed, not notarized, no app icon, bundle ID `local.mac-nerd`.
 - Version `0.1.0`.
 
 ## Development
